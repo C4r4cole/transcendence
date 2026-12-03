@@ -5,7 +5,7 @@ import type {
 	Key, GameStatus, GameErrorCode,
 	Game, Player,
 	InputMessage
-} from "./shared/types.js";
+} from "../../shared/types.js";
 import * as engine from "./game/engine.js"
 import { randomUUID } from "crypto";
 
