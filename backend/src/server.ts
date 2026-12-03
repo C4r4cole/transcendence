@@ -61,22 +61,24 @@ function broadcast(game: Game) {
 
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
+	const myGame = game;
 
 	clients.set(playerId, socket);
+	socket.send(JSON.stringify({ type: "welcome", playerId }));
 
 	console.log("Clients connected:", clients.size);
 
 	tryEngine(
-		game.id,
+		myGame.id,
 		() => {
-			engine.addPlayer(game, playerId);
-			if (game.players.length >= 2) {
-				engine.startGame(game, performance.now());
+			engine.addPlayer(myGame, playerId);
+			if (myGame.players.length >= 2) {
+				engine.startGame(myGame, performance.now());
 			}
 		},
 		(code) => socket.send(JSON.stringify({ type: "error", code })),
 	);
-		broadcast(game);
+		broadcast(myGame);
 
 	socket.on("message", (raw) => {
 		let message: unknown;
@@ -92,29 +94,29 @@ const onConnection = (socket: WebSocket) => {
 		}
 
 		tryEngine(
-			game.id,
+			myGame.id,
 			() => {
-				engine.handleInput(game, playerId,
+				engine.handleInput(myGame, playerId,
 					message.key, performance.now()
 				);
 			},
 			(code) => socket.send(JSON.stringify({ type: "error", code })),
 		);
-		broadcast(game);
+		broadcast(myGame);
 
 		console.log(message.type);
 		console.log(playerId);
 		console.log(message.key);
 	});
 	socket.on("close", () => {
-		tryEngine(
-			game.id,
-			() => { engine.abandonPlayer(game, playerId, performance.now()) },
-			(code) => socket.send(JSON.stringify({type: "error", code}))
-		);
-		broadcast(game);
 		clients.delete(playerId);
-	})
+		tryEngine(
+			myGame.id,
+			() => { engine.leaveGame(myGame, playerId, performance.now()) },
+			(code) => console.error(`[game ${myGame.id}] leave refused: ${code}`),
+		);
+		broadcast(myGame);
+	});
 }
 
 const start = async () => {
@@ -138,7 +140,10 @@ setInterval(() => {
 		tryEngine(g.id, () => engine.updateGame(g, now), () => { })
 		if (g.status === "running" || g.status === "countdown")
 			broadcast(g);
-		if (g.status === "finished")
+		if (g.status === "finished") {
+			games.delete(g.id);
 			game = engine.createGame();
+			games.set(g.id, game);
+		}
 	}
 }, TICK_MS);

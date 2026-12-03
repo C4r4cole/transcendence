@@ -115,6 +115,18 @@ export function abandonPlayer(game: Game, playerId: string, now: number): Player
 	return player;
 }
 
+export function leaveGame(game: Game, playerId: string, now: number): void {
+	const index = game.players.findIndex(p => p.id === playerId);
+	if (index === -1)
+		throw new GameError("UNKNOWN_PLAYER");
+
+	if (game.status === "waiting") {
+		game.players.splice(index, 1);
+		return;
+	}
+	abandonPlayer(game, playerId, now);
+}
+
 function advance(game: Game, now: number): void {
 	if (game.status === "countdown"
 		&& game.countdownEndsAt !== null
