@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import type { Game, ServerMessage } from "../../shared/types"
 
 function App() {
-	const [pos, setPos] = useState(0);
+	const [myId, setMyId] = useState<string | null>(null);
+	const [game, setGame] = useState<Game | null>(null);
 
 	useEffect(() => {
 		const socket = new WebSocket("ws://localhost:3000/ws");
@@ -11,12 +13,12 @@ function App() {
 		};
 
 		socket.onmessage = (event) => {
-			let message: unknown;
-			try {
-				message = JSON.parse(event.data.toString())
-			} catch {
+			const msg = JSON.parse(event.data) as ServerMessage;
+			switch (msg.type) {
+				case "welcome": setMyId(msg.playerId);  break;
+				case "state":   setGame(msg.game);      break;
+				case "error":   console.warn(msg.code); break;
 			}
-			setPos(pos);
 		};
 		socket.onerror = () => {
 			console.error("Erreur WebSocket");
@@ -43,12 +45,13 @@ function App() {
 		};
 	}, []);
 
+	const me = game?.players.find(p => p.id === myId);
 	return (
 		<main>
 			<h1>42 Choubidoux</h1>
 			<p>bidou</p>
 
-			<h2>Position : {pos}</h2>
+			<h2>Position : {me?.position}</h2>
 		</main>
 	);
 }

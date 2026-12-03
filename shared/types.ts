@@ -6,9 +6,6 @@ export type GameStatus =
 export type PlayerStatus =
     "active" | "finished" | "abandoned" | "dnf";
 
-export type MessageType =
-	"input" | "welcome" | "state" | "error";
-
 export type GameErrorCode =
 	| "GAME_NOT_WAITING"
 	| "GAME_FULL"
@@ -35,6 +32,8 @@ export interface Game {
     raceEndsAt: number | null;
 }
 
+export type ServerMessage = WelcomeMessage | StateMessage | ErrorMessage
+
 export interface InputMessage {
 	type: "input";
 	key: Key;
@@ -50,7 +49,7 @@ export interface StateMessage {
 	game: Game;
 }
 
-export interface errorMessage {
+export interface ErrorMessage {
 	type: "error";
 	code: GameErrorCode;
 }
