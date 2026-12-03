@@ -11,26 +11,32 @@ function App() {
 		};
 
 		socket.onmessage = (event) => {
-			console.log("Message reçu :", event.data);
-			const pos: number = JSON.parse(event.data);
+			let message: unknown;
+			try {
+				message = JSON.parse(event.data.toString())
+			} catch {
+			}
 			setPos(pos);
 		};
-
 		socket.onerror = () => {
 			console.error("Erreur WebSocket");
 		};
 
 		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.repeat)
+				return;
+			if (socket.readyState !== WebSocket.OPEN)
+				return;
 			if (event.key === "ArrowLeft" || event.key.toLowerCase() === "a") {
-				socket.send('{ type: "input", key: "left" }')
+				socket.send(JSON.stringify({type: "input", key: "left"}))
 			}
 			if (event.key === "ArrowRight" || event.key.toLowerCase() === "d") {
-				socket.send('{ type: "input", key: "right" }')
+				socket.send(JSON.stringify({type: "input", key: "right"}))
 			}
 		};
-		
+
 		window.addEventListener("keydown", handleKeyDown);
-		
+
 		return () => {
 			window.removeEventListener("keydown", handleKeyDown);
 			socket.close();
