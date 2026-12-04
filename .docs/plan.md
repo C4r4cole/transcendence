@@ -20,15 +20,15 @@
 | # | Constat | Où | Impact |
 |---|---|---|---|
 | 1 | Une seule partie globale : un 3ᵉ joueur qui arrive pendant une course reçoit `GAME_NOT_WAITING`, reste branché sur cette partie, et chacun de ses inputs lève ensuite `UNKNOWN_PLAYER`. | `server.ts`, `onConnection` | Bloque le multi-utilisateurs (obligatoire) |
-| 2 | La partie démarre **dès 2 joueurs**, donc une course à 3 ou 4 est impossible en pratique. | `server.ts`, `onConnection` | Bloque le module *Multiplayer 3+* |
-| 3 | Quand une partie se termine **dans le tick** (délai `dnf` expiré), l'état final n'est **jamais diffusé** avant que la partie soit supprimée. | `server.ts`, `setInterval` | Les clients ne voient pas le résultat |
-| 4 | `games.set(g.id, game)` enregistre la nouvelle partie sous l'**ancien** id. | `server.ts`, `setInterval` | Bug latent |
+| 2 | La partie démarre **dès 2 joueurs**, donc une course à 3 ou 4 est impossible en pratique. | `server.ts`, `onConnection` | Bloque le module *Multiplayer 3+*. Sera résolu par le lobby (lancement par les joueurs). |
+| 3 ✅ | Quand une partie se termine **dans le tick** (délai `dnf` expiré), l'état final n'est **jamais diffusé** avant que la partie soit supprimée. | `server.ts`, `setInterval` | Les clients ne voient pas le résultat |
+| 4 ✅ | `games.set(g.id, game)` enregistre la nouvelle partie sous l'**ancien** id. | `server.ts`, `setInterval` | Bug latent |
 | 5 | Après une partie, les joueurs connectés ne sont pas replacés dans une nouvelle partie. Il faut recharger la page. | `server.ts` | UX |
 | 6 | Le `playerId` est un UUID aléatoire **généré à chaque connexion**. Un joueur qui se reconnecte devient donc un inconnu. | `server.ts` | Bloque le module *Remote players* (reconnexion) |
 | 7 | Aucun délai global de course : si les joueurs ne tapent plus, la partie ne se termine jamais. Même chose dans une course à 3 ou plus où personne n'a encore fini. | `engine.ts` | Parties zombies |
 | 8 | En dev, `StrictMode` monte le composant deux fois, ce qui ouvre puis ferme un premier WebSocket. Cela peut produire un warning dans la console. | `App.tsx` | Le sujet exige **0 warning dans la console** |
-| 9 | Le frontend utilise `ws://localhost:3000` en dur, le port 3000 est aussi en dur côté serveur, et `logState` affiche des logs à chaque input. | `App.tsx`, `server.ts` | Gênant pour Docker et HTTPS |
-| 10 | Des artefacts de build sont versionnés : `backend/tsconfig.tsbuildinfo` et `shared/types.js`. | git | Propreté |
+| 9 | Le frontend utilise `ws://localhost:3000` en dur, le port 3000 est aussi en dur côté serveur, et `logState` affichait des logs à chaque input (✅ corrigé). | `App.tsx`, `server.ts` | Gênant pour Docker et HTTPS |
+| 10 ✅ | Des artefacts de build sont versionnés : `backend/tsconfig.tsbuildinfo` et `shared/types.js`. | git | Propreté |
 | 11 | Il n'y a **aucun test** de l'engine. | — | Risque de régression |
 
 ---
@@ -42,11 +42,19 @@ Objectif : partir d'une `dev` propre avant de se répartir le travail.
 - [x] Corriger les constats **3 et 4** et alléger `logState`. Ce sont de petits fixes qui se font sur `feat/ws-engine-integration`.
 - [ ] Ouvrir une **PR `feat/ws-engine-integration` → `dev`** et la faire relire par l'autre.
 - [ ] Optionnel : protéger `main` et `dev` sur GitHub (PR obligatoire et une review).
-- [ ] **Décider ensemble** des paramètres encore ouverts dans `game_rules.md` §9, parce que les deux pistes en dépendent :
-  - Règle de lancement du matchmaking. Par exemple : lancer à 4 joueurs, ou à 2 joueurs ou plus après X secondes d'attente.
-  - Durée maximale d'une course (constat 7).
-  - Comportement quand un joueur se reconnecte pendant une course : il reprend sa place ou il est compté comme abandon.
-- [ ] **Définir ensemble le protocole v2** dans `shared/types.ts` (par exemple `joinQueue`, `leaveQueue`, `queued`, `gameFound`...) et le documenter dans `backend_contract.md` v0.3. C'est l'**interface entre les deux pistes** : une fois figée, chacun peut avancer de son côté sans se bloquer.
+- [x] **Décider ensemble** des paramètres de `game_rules.md` §9 (v1.1, 2026-12-04) :
+  - ✅ Pas de matchmaking automatique : un **lobby**, et la course est **lancée par les joueurs** quand les amis sont connectés.
+  - ✅ Course à deux : un abandon ou une déconnexion fait gagner l'autre joueur.
+  - ✅ Joueurs `dnf` classés selon la **distance parcourue**.
+  - ⏸ Paramètres de gameplay (distances, durée du blocage, délais) : en suspens jusqu'aux tests de jeu.
+  - ✅ Lobby : on le rejoint depuis une **liste**, le **créateur** est le seul à lancer la course, et le lobby est **détruit** si le créateur le quitte.
+  - ✅ Classement : les abandons sont **derniers**, et les égalités se départagent par l'**ordre d'arrivée dans le lobby**.
+  - ✅ Les courses en multijoueur local **ne sont pas enregistrées**.
+  - ✅ Si le créateur quitte pendant une course, la course continue (il est compté comme abandon) et le lobby est détruit à la fin.
+  - ✅ Une déconnexion pendant une course est un **abandon définitif** : pas de reprise de place à la reconnexion.
+  - ✅ En solo, le **meilleur temps** est enregistré et il y a un **classement solo**.
+- [x] **Protocole v2 validé : `backend_contract.md` v0.3** (§6 Lobby, §7 Protocole, §8 Scénarios). Les types sont reportés dans `shared/types.ts`.
+- [x] ~~Définir ensemble le protocole v2~~ dans `shared/types.ts` (par exemple `listLobbies`, `createLobby`, `joinLobby`, `leaveLobby`, `startRace`, `lobbyList`, `lobbyState`, `lobbyClosed`...) et le documenter dans `backend_contract.md` v0.3. C'est l'**interface entre les deux pistes** : une fois figée, chacun peut avancer de son côté sans se bloquer.
 
 ---
 
@@ -61,10 +69,11 @@ Modules concernés : **Jeu complet**, **Multiplayer 3+**, et une partie de **Des
 | Branche | Tâche | Terminé quand… |
 |---|---|---|
 | `test/game-engine` | Mettre en place un runner de tests (à choisir : `node:test` ou `vitest`) et tester l'engine : alternance, trébuchement, blocage, fin à 2, fin à 3 ou 4 avec délai, `dnf`, abandon pendant le compte à rebours, `leaveGame` en `waiting`. | Tous les cas de `backend_contract.md` §3 et §4 sont couverts. |
-| `feat/race-timeout` | Ajouter un délai global de course (constat 7) : engine, constante et mise à jour du contrat. | Une partie ne peut plus rester bloquée indéfiniment. |
+| `feat/race-timeout` | Ajouter un délai global de course (constat 7) : engine, constante et mise à jour du contrat. Sa durée exacte est un paramètre de gameplay, donc on met une valeur provisoire. | Une partie ne peut plus rester bloquée indéfiniment. |
+| `feat/ranking` | Calculer le **classement final** : les arrivés dans l'ordre d'arrivée, puis les `dnf` selon la distance parcourue, puis les abandons. Les égalités se départagent par l'ordre dans le lobby (`game_rules.md` §5.5). C'est une règle de jeu, donc elle va dans l'engine (avec une mise à jour du contrat) et elle doit être testée. | Le classement est calculé par l'engine, et le front ne fait que l'afficher. |
 | `feat/game-ui` | Écran de course : piste, un couloir par joueur, mise en évidence de « moi », compte à rebours 3-2-1-GO, retour visuel du trébuchement, écran de résultats (classement, temps, abandons, dnf). | On peut jouer une course de 2 à 4 joueurs uniquement avec le visuel, sans regarder les logs. |
 | `feat/local-multiplayer` | Mode 2 joueurs sur un clavier (←→ et A/D). C'est **à concevoir d'abord** : l'engine doit-il gérer 2 joueurs sur une seule connexion, ou est-ce le serveur ? Cela modifie le contrat, donc à valider avec B. | Deux joueurs sur une même machine s'affrontent. |
-| `feat/solo-mode` (si le temps le permet) | Course solo : `MIN_PLAYERS` dépend alors du mode, et le temps final est affiché. | Un joueur seul peut finir une course. |
+| `feat/solo-mode` | Course solo : `MIN_PLAYERS` dépend alors du mode, et le temps final est affiché. Ce n'est plus optionnel, car le solo alimente le meilleur temps et le **classement solo** (module stats). | Un joueur seul peut finir une course, et son temps est disponible pour être enregistré. |
 
 **Questions à se poser sur cette piste :**
 - Faut-il que l'engine reste **pur** pour le timeout (avec `now` passé en paramètre), ou le serveur doit-il s'en charger ? Relire §5 du contrat.
@@ -77,19 +86,21 @@ Modules concernés : **WebSocket temps réel**, **Remote players**, **Multiplaye
 
 | Branche | Tâche | Terminé quand… |
 |---|---|---|
-| `feat/matchmaking` | Remplacer la partie globale par un **gestionnaire de parties** (plusieurs parties en parallèle) et une **file d'attente** qui applique la règle décidée en phase 0. Corrige les constats 1, 2 et 5. | 6 onglets ouverts donnent plusieurs parties simultanées, avec des courses à 3 ou 4 possibles, et on peut rejouer sans recharger. |
-| `feat/reconnection` | Identifier un joueur **au-delà de sa connexion**. Avant l'arrivée de l'auth, cela peut passer par un token de session stocké côté client. Le joueur peut alors se reconnecter dans sa partie, et la déconnexion est gérée selon la règle décidée. Corrige le constat 6. | Un F5 en pleine course ramène le joueur à sa place (ou applique la règle choisie). |
+| `feat/lobby` | Remplacer la partie globale par un **gestionnaire de lobbys** (plusieurs lobbys et courses en parallèle). Un joueur crée un lobby, d'autres le rejoignent (2 à 4 joueurs), puis les joueurs lancent la course. Après la course, on revient au lobby pour rejouer. Corrige les constats 1, 2 et 5. | 2 groupes d'onglets jouent deux courses simultanées, une course à 3 ou 4 est possible, et on peut rejouer sans recharger. |
+| `feat/reconnection` | Identifier un joueur **au-delà de sa connexion**. Avant l'arrivée de l'auth, cela peut passer par un token de session stocké côté client. Une déconnexion en course vaut abandon définitif, mais à la reconnexion, le joueur est **reconnu** : il retrouve son lobby, voit la course se terminer (en spectateur) et voit les résultats. Le client se reconnecte aussi automatiquement après une coupure réseau. Corrige le constat 6. | Après un F5 ou une coupure en pleine course, le joueur est marqué comme ayant abandonné, puis il revient dans son lobby et voit les résultats. ⚠ Voir la remarque sur le module *Remote players* ci-dessous. |
 | `feat/docker` | `docker-compose.yml` avec backend et frontend (build), lancé par **une seule commande**, plus `.env` / `.env.example` (port, etc.). | `docker compose up --build` lance tout. |
 | `feat/nginx` | NGINX en reverse proxy, **HTTPS et WSS** avec un certificat auto-signé, routage de `/ws` et des fichiers du front. Le front n'a plus d'URL en dur (constat 9). | Le jeu fonctionne sur `https://localhost` et la console est propre. |
 
+⚠ **Risque sur le module *Remote players* (2 pts).** Le sujet exige de « handle network latency and disconnections gracefully » et d'« implement reconnection logic ». L'abandon définitif reste compatible avec ça, **à condition** que la reconnexion fasse vraiment quelque chose de visible : le joueur est reconnu, retrouve son lobby, voit l'état de la course et les résultats. Un simple « tu as été déconnecté, recharge la page » risque d'être refusé en évaluation. Avec 1 seul point de marge, ce point est à soigner.
+
 **Questions à se poser sur cette piste :**
-- Où ranger le gestionnaire de parties ? Dans `backend/src/websocket/` ou dans un nouveau dossier ? Rappel : il ne doit contenir **aucune règle de jeu**.
-- Plusieurs connexions peuvent arriver en même temps : comment éviter qu'un même joueur se retrouve dans deux parties ? (exigence obligatoire : « no race conditions »)
+- Où ranger le gestionnaire de lobbys ? Dans `backend/src/websocket/` ou dans un nouveau dossier ? Rappel : il ne doit contenir **aucune règle de jeu**.
+- Plusieurs connexions peuvent arriver en même temps : comment éviter qu'un même joueur se retrouve dans deux lobbys, ou que deux joueurs prennent la 4ᵉ place en même temps ? (exigence obligatoire : « no race conditions »)
 - Pourquoi `wss://` est-il obligatoire ici, et pourquoi le trafic NGINX → backend peut-il rester en clair ? Relire le sujet §III.3.
 
 ### Points de synchro A ↔ B
 - **Contrat et `shared/types.ts`** : toute modification se valide à deux (`backend_contract.md` §7).
-- **Quand B a fini le matchmaking**, A branche l'UI dessus pour afficher la file d'attente et les joueurs trouvés.
+- **Quand B a fini le lobby**, A branche l'UI dessus : écran du lobby (joueurs présents, bouton de lancement), puis transition vers la course et retour au lobby.
 - **Point rapide chaque jour** (10 minutes) : ce qui est fait, ce qui bloque, et les changements du contrat.
 - **Chaque PR vers `dev` est relue par l'autre.** Cela compte aussi pour l'évaluation, qui demande « How each member contributed ».
 
@@ -119,12 +130,12 @@ Pour l'accueil des nouveaux : leur faire lire `.docs/`, lancer le projet, faire 
 | Framework front + back | 2 | A + B | ✅ en place (React + Fastify) |
 | WebSocket temps réel | 2 | B | 🟡 base OK, gestion des déconnexions et de plusieurs parties à faire |
 | Jeu complet | 2 | A | 🟡 engine OK, UI et résultats à faire |
-| Remote players | 2 | B | 🔴 reconnexion à faire |
-| Multiplayer 3+ | 2 | A + B | 🔴 engine OK mais bloqué par le démarrage à 2 joueurs |
+| Remote players | 2 | B | 🔴 reconnexion à faire (abandon définitif, mais le joueur doit être reconnu et retrouver son lobby) |
+| Multiplayer 3+ | 2 | A + B | 🔴 engine OK, à débloquer avec le lobby |
 | Prometheus + Grafana | 2 | nouveaux | 🔴 |
 | ORM (Prisma) | 1 | nouveaux | 🔴 |
 | Design system | 1 | A puis nouveaux | 🔴 |
-| Stats et historique | 1 | nouveaux | 🔴 nécessite BDD et auth |
+| Stats et historique | 1 | nouveaux | 🔴 nécessite BDD et auth. Comprend l'historique en ligne, le meilleur temps et le classement solo. |
 | **Total** | **15** | | |
 
 Rappel : un module incomplet vaut **0**. Avec 15 points, il ne reste qu'un point de marge.
