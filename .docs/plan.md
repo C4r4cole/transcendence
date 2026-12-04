@@ -37,9 +37,9 @@
 
 Objectif : partir d'une `dev` propre avant de se répartir le travail.
 
-- [ ] Commiter le déplacement des docs vers `.docs/`, ainsi que le contrat v0.2 et les conventions de branches.
-- [ ] Retirer de git les artefacts de build (constat 10) et compléter `.gitignore`.
-- [ ] Corriger les constats **3 et 4** et alléger `logState`. Ce sont de petits fixes qui se font sur `feat/ws-engine-integration`.
+- [x] Commiter le déplacement des docs vers `.docs/`, ainsi que le contrat v0.2 et les conventions de branches.
+- [x] Retirer de git les artefacts de build (constat 10) et compléter `.gitignore`.
+- [x] Corriger les constats **3 et 4** et alléger `logState`. Ce sont de petits fixes qui se font sur `feat/ws-engine-integration`.
 - [ ] Ouvrir une **PR `feat/ws-engine-integration` → `dev`** et la faire relire par l'autre.
 - [ ] Optionnel : protéger `main` et `dev` sur GitHub (PR obligatoire et une review).
 - [ ] **Décider ensemble** des paramètres encore ouverts dans `game_rules.md` §9, parce que les deux pistes en dépendent :

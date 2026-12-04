@@ -103,8 +103,6 @@ const onConnection = (socket: WebSocket) => {
 			(code) => socket.send(JSON.stringify({ type: "error", code })),
 		);
 		broadcast(myGame);
-
-		logState(myGame);
 	});
 	socket.on("close", () => {
 		clients.delete(playerId);
@@ -136,28 +134,47 @@ setInterval(() => {
 	const now = performance.now();
 	for (const g of games.values()) {
 		tryEngine(g.id, () => engine.updateGame(g, now), () => { })
-			broadcast(g);
+		broadcast(g);
+		logState(g);
 		if (g.status === "finished") {
 			games.delete(g.id);
+			lastLogged.delete(g.id);
 			game = engine.createGame();
 			games.set(game.id, game);
 		}
 	}
 }, TICK_MS);
 
-function logState(game: Game): void {
-	console.log("Game status:" + game.status);
-	console.log("started at:" + game.startedAt);
-	if (game.winnerId !== null)
-		console.log("winner Id:" + game.winnerId);
-	console.log("countdown ends at:" + game.countdownEndsAt);
+// Last logged "signature" of each game: we only log when it changes.
+const lastLogged = new Map<string, string>();
 
-	for (const p of game.players) {
-		console.log("Player Id:" + p.id);
-		console.log("status:" + p.status);
-		console.log("position:" + p.position);
-		console.log("last key:" + p.lastKey);
-		console.log("blocked until:" + p.blockedUntil);
-		console.log("finished at:" + p.finishedAt);
+function shortId(id: string): string {
+	return id.slice(0, 8);
+}
+
+function describePlayer(game: Game, p: Player): string {
+	const label = `${shortId(p.id)} ${p.status}`;
+	if (p.status === "finished" && p.finishedAt !== null && game.startedAt !== null) {
+		const seconds = (p.finishedAt - game.startedAt) / 1000;
+		return `${label} in ${seconds.toFixed(2)}s`;
 	}
+	return `${label} at ${p.position}/${game.finishDistance}`;
+}
+
+// One line per meaningful change: game status, players joining/leaving,
+// or a player finishing / abandoning / being marked dnf.
+function logState(game: Game): void {
+	const signature = game.status + "|"
+		+ game.players.map(p => `${p.id}:${p.status}`).join(",");
+	if (lastLogged.get(game.id) === signature)
+		return;
+	lastLogged.set(game.id, signature);
+
+	let line = `[game ${shortId(game.id)}] ${game.status}`
+		+ ` (${game.players.length} players)`;
+	if (game.players.length > 0)
+		line += ": " + game.players.map(p => describePlayer(game, p)).join(", ");
+	if (game.winnerId !== null)
+		line += ` | winner ${shortId(game.winnerId)}`;
+	console.log(line);
 }
