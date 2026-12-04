@@ -13,7 +13,7 @@ Conventions:
 - Separate words with hyphens (`-`).
 - Avoid spaces, accents and special characters.
 - Use short, descriptive names.
-- Create branches from an up-to-date `main`.
+- Create branches from an up-to-date `dev`.
 
 ## 2. Branch Types
 
@@ -26,17 +26,30 @@ Conventions:
 | `test/` | Adding or updating tests | `test/websocket` |
 | `chore/` | Maintenance, configuration or tooling | `chore/eslint-config` |
 
-## 3. Main Branch
+## 3. Long-Lived Branches
+
+```text
+main  ←  dev  ←  feat/*, fix/*, refactor/*, docs/*, test/*, chore/*
+```
 
 ### `main`
 
-The `main` branch contains the stable version of the project.
+The `main` branch contains the stable version of the project. This is the version that will be evaluated.
 
 Rules:
 - Do not develop directly on `main`.
-- All changes should be integrated through Pull Requests.
+- Only `dev` is merged into `main`, through a Pull Request, once `dev` is stable.
+- Keep `main` functional at all times.
+
+### `dev`
+
+The `dev` branch is the integration branch. All work branches start from `dev` and are merged back into `dev`.
+
+Rules:
+- Do not develop directly on `dev`.
+- All changes are integrated through Pull Requests targeting `dev`.
 - Review changes before merging.
-- Keep `main` functional.
+- Keep `dev` building and running: fix a broken `dev` before merging anything else.
 
 ## 4. Planned Feature Branches
 
@@ -61,11 +74,11 @@ The following branches may be created as development progresses.
 
 ## 5. Git Workflow
 
-### Step 1 — Update main
+### Step 1 — Update dev
 
 ```bash
-git switch main
-git pull origin main
+git switch dev
+git pull origin dev
 ```
 
 ### Step 2 — Create a feature branch
@@ -90,7 +103,7 @@ git push -u origin feat/websocket
 ### Step 5 — Open a Pull Request
 
 On GitHub:
-1. Open a Pull Request from `feat/websocket` into `main`.
+1. Open a Pull Request from `feat/websocket` into `dev` (not `main`).
 2. Request a review from another team member.
 3. Resolve any conflicts or requested changes.
 4. Merge the Pull Request once approved.
@@ -100,8 +113,8 @@ On GitHub:
 After merging:
 
 ```bash
-git switch main
-git pull origin main
+git switch dev
+git pull origin dev
 git branch -d feat/websocket
 ```
 
@@ -110,6 +123,13 @@ To delete the remote branch if necessary:
 ```bash
 git push origin --delete feat/websocket
 ```
+
+### Release — Merge `dev` into `main`
+
+When `dev` is stable (it builds, runs and the features are tested):
+1. Open a Pull Request from `dev` into `main`.
+2. Have it reviewed by the team.
+3. Merge it once approved.
 
 ## 6. Commit Message Conventions
 
@@ -133,8 +153,8 @@ Use clear, concise messages describing the changes.
 ## 7. Team Collaboration Rules
 
 - One branch per feature or task.
-- Avoid developing directly on `main`.
-- Pull the latest changes before creating a new branch.
+- Never develop directly on `main` or `dev`.
+- Pull the latest `dev` before creating a new branch.
 - Prefer small, focused commits.
 - Open Pull Requests for completed features.
 - Have at least one teammate review each Pull Request.

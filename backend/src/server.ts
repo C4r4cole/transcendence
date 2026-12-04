@@ -54,9 +54,9 @@ function tryEngine(
 }
 
 function broadcast(game: Game) {
-        const msg = JSON.stringify({ type: "state", game });
-        for (const p of game.players)
-                clients.get(p.id)?.send(msg);
+	const msg = JSON.stringify({ type: "state", game });
+	for (const p of game.players)
+		clients.get(p.id)?.send(msg);
 }
 
 const onConnection = (socket: WebSocket) => {
@@ -104,9 +104,7 @@ const onConnection = (socket: WebSocket) => {
 		);
 		broadcast(myGame);
 
-		console.log(message.type);
-		console.log(playerId);
-		console.log(message.key);
+		logState(myGame);
 	});
 	socket.on("close", () => {
 		clients.delete(playerId);
@@ -143,7 +141,24 @@ setInterval(() => {
 		if (g.status === "finished") {
 			games.delete(g.id);
 			game = engine.createGame();
-			games.set(g.id, game);
+			games.set(game.id, game);
 		}
 	}
 }, TICK_MS);
+
+function logState(game: Game): void {
+	console.log("Game status:" + game.status);
+	console.log("started at:" + game.startedAt);
+	if (game.winnerId !== null)
+		console.log("winner Id:" + game.winnerId);
+	console.log("countdown ends at:" + game.countdownEndsAt);
+
+	for (const p of game.players) {
+		console.log("Player Id:" + p.id);
+		console.log("status:" + p.status);
+		console.log("position:" + p.position);
+		console.log("last key:" + p.lastKey);
+		console.log("blocked until:" + p.blockedUntil);
+		console.log("finished at:" + p.finishedAt);
+	}
+}
