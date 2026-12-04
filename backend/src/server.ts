@@ -136,7 +136,6 @@ setInterval(() => {
 	const now = performance.now();
 	for (const g of games.values()) {
 		tryEngine(g.id, () => engine.updateGame(g, now), () => { })
-		if (g.status === "running" || g.status === "countdown")
 			broadcast(g);
 		if (g.status === "finished") {
 			games.delete(g.id);

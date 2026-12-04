@@ -8,7 +8,7 @@ node_modules/
 
 # Compiled TypeScript
 dist/
-.tsbuildinfo
+*.tsbuildinfo
 
 # macOS
 .DS_Store
