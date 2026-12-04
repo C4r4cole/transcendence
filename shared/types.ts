@@ -1,10 +1,15 @@
+// Shared types between backend and frontend.
+// Source of truth: .docs/backend_contract.md (v0.3).
+
+// ─── Game (contract §2) ──────────────────────────────────────────────
+
 export type Key = "left" | "right";
 
 export type GameStatus =
-    "waiting" | "countdown" | "running" | "finished";
+	"waiting" | "countdown" | "running" | "finished";
 
 export type PlayerStatus =
-    "active" | "finished" | "abandoned" | "dnf";
+	"active" | "finished" | "abandoned" | "dnf";
 
 export type GameErrorCode =
 	| "GAME_NOT_WAITING"
@@ -13,35 +18,138 @@ export type GameErrorCode =
 	| "UNKNOWN_PLAYER";
 
 export interface Player {
-    id: string;
-    position: number;
-    lastKey: Key | null;
-    blockedUntil: number;
-    status: PlayerStatus;
-    finishedAt: number | null;
+	id: string;
+	position: number;
+	lastKey: Key | null;
+	blockedUntil: number;
+	status: PlayerStatus;
+	finishedAt: number | null;
 }
 
 export interface Game {
-    id: string;
-    players: Player[];
-    status: GameStatus;
-    finishDistance: number;
-    countdownEndsAt: number | null;
-    startedAt: number | null;
-    winnerId: string | null;
-    raceEndsAt: number | null;
+	id: string;
+	players: Player[];
+	status: GameStatus;
+	finishDistance: number;
+	countdownEndsAt: number | null;
+	startedAt: number | null;
+	winnerId: string | null;
+	raceEndsAt: number | null;
 }
 
-export type ServerMessage = WelcomeMessage | StateMessage | ErrorMessage
+// ─── Lobby (contract §6) ─────────────────────────────────────────────
+
+export type LobbyStatus = "open" | "racing";
+
+export interface LobbyMember {
+	id: string;		// same id as Player.id in the Game
+	name: string;	// nickname chosen with "hello"
+}
+
+export interface Lobby {
+	id: string;
+	creatorId: string;
+	members: LobbyMember[];	// in lobby join order
+	status: LobbyStatus;
+	gameId: string | null;	// current race, null when "open"
+}
+
+// Light version sent in the lobby list.
+export interface LobbySummary {
+	id: string;
+	creatorName: string;
+	playerCount: number;
+	maxPlayers: number;
+	status: LobbyStatus;
+}
+
+export type LobbyErrorCode =
+	| "NOT_IDENTIFIED"
+	| "ALREADY_IDENTIFIED"
+	| "INVALID_NAME"
+	| "NAME_TAKEN"
+	| "INVALID_MESSAGE"
+	| "ALREADY_IN_LOBBY"
+	| "NOT_IN_LOBBY"
+	| "LOBBY_NOT_FOUND"
+	| "LOBBY_FULL"
+	| "LOBBY_RACING"
+	| "NOT_CREATOR";
+
+export type ErrorCode = GameErrorCode | LobbyErrorCode;
+
+// ─── Client → server messages (contract §7.1) ────────────────────────
+
+export type ClientMessage =
+	| HelloMessage
+	| ListLobbiesMessage
+	| CreateLobbyMessage
+	| JoinLobbyMessage
+	| LeaveLobbyMessage
+	| StartRaceMessage
+	| InputMessage;
+
+export interface HelloMessage {
+	type: "hello";
+	name: string;
+}
+
+export interface ListLobbiesMessage {
+	type: "listLobbies";
+}
+
+export interface CreateLobbyMessage {
+	type: "createLobby";
+}
+
+export interface JoinLobbyMessage {
+	type: "joinLobby";
+	lobbyId: string;
+}
+
+export interface LeaveLobbyMessage {
+	type: "leaveLobby";
+}
+
+export interface StartRaceMessage {
+	type: "startRace";
+}
 
 export interface InputMessage {
 	type: "input";
 	key: Key;
 }
 
+// ─── Server → client messages (contract §7.2) ────────────────────────
+
+export type ServerMessage =
+	| WelcomeMessage
+	| LobbyListMessage
+	| LobbyStateMessage
+	| LobbyClosedMessage
+	| StateMessage
+	| ErrorMessage;
+
 export interface WelcomeMessage {
 	type: "welcome";
 	playerId: string;
+	name: string;
+}
+
+export interface LobbyListMessage {
+	type: "lobbyList";
+	lobbies: LobbySummary[];
+}
+
+export interface LobbyStateMessage {
+	type: "lobbyState";
+	lobby: Lobby;
+}
+
+export interface LobbyClosedMessage {
+	type: "lobbyClosed";
+	lobbyId: string;
+	reason: "creatorLeft";
 }
 
 export interface StateMessage {
@@ -51,6 +159,5 @@ export interface StateMessage {
 
 export interface ErrorMessage {
 	type: "error";
-	code: GameErrorCode;
+	code: ErrorCode;
 }
-

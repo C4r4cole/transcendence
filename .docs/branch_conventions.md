@@ -60,7 +60,7 @@ The following branches may be created as development progresses.
 | `feat/websocket` | Real-time communication between clients and server |
 | `feat/game-engine` | Movement, stumbling mechanics and victory conditions |
 | `feat/game-ui` | Game rendering, characters, track and animations |
-| `feat/matchmaking` | Automatic matchmaking |
+| `feat/lobby` | Lobby system: create, join, start a race |
 | `feat/local-multiplayer` | Two players on the same keyboard |
 | `feat/auth` | Registration, login and authentication |
 | `feat/database` | PostgreSQL, Prisma and database schema |

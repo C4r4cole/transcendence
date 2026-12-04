@@ -1,8 +1,8 @@
 # ft_transcendence — Backend Contract
 
-**Version :** 0.2  
-**Statut :** Validé par les deux développeurs — aligné sur l'implémentation  
-**Périmètre :** Communication interne entre le serveur WebSocket et le Game Engine.
+**Version :** 0.3  
+**Statut :** Validé par les deux développeurs (2026-12-04). Les §1 à §5 (Game Engine) sont alignés sur le code. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
+**Périmètre :** Communication entre le serveur WebSocket, le Lobby Manager et le Game Engine, et protocole JSON entre les navigateurs et le serveur.
 
 ## 1. Architecture
 
@@ -23,7 +23,20 @@ Le backend comporte deux responsabilités distinctes.
 - Déterminer les arrivées, les abandons et les victoires.
 - Mettre à jour l'état de chaque partie.
 
-Le Game Engine doit fonctionner indépendamment de WebSocket.
+**Lobby Manager** (`backend/src/lobby/`)
+- Gérer les joueurs identifiés (id et pseudo).
+- Créer, lister, rejoindre, quitter et détruire les lobbys.
+- Lancer une course à partir d'un lobby : créer la `Game` et y ajouter les membres **dans l'ordre du lobby**.
+- Remettre le lobby en attente à la fin de la course, ou le détruire si le créateur est parti.
+- Indiquer au serveur **à qui** envoyer quel message, sans envoyer lui-même de message réseau.
+
+Le Game Engine doit fonctionner indépendamment de WebSocket. Le Lobby Manager aussi : il ne connaît pas les sockets et ne contient **aucune règle de course**. Il délègue tout ce qui concerne la course à l'engine.
+
+```text
+Navigateur ⇄ WebSocket Server ⇄ Lobby Manager ⇄ Game Engine
+             (transport, JSON,    (lobbys,         (règles de
+              validation)          joueurs)          course)
+```
 
 ## 2. Structures communes
 
@@ -248,36 +261,205 @@ Point d'entrée utilisé par le serveur à la déconnexion d'un joueur.
 - Toutes les fonctions dépendant du temps reçoivent `now` en paramètre.
 - Le Game Engine ne gère aucune connexion WebSocket.
 - Le Game Engine n'envoie aucun message réseau.
-- Le serveur WebSocket n'implémente aucune règle de déplacement ou de victoire.
-- Les `GameError` sont remontées au serveur, qui les traite (par exemple en envoyant un message `error` au client).
+- Le serveur WebSocket et le Lobby Manager n'implémentent aucune règle de déplacement ou de victoire.
+- Les `GameError` et `LobbyError` sont remontées au serveur, qui les traite en envoyant un message `error` au client.
+- **Concurrence :** Node.js traite les messages un par un (un seul thread). Chaque message doit être traité **de façon synchrone**, sans `await` entre la vérification d'une condition et la modification de l'état. Par exemple, entre « le lobby a moins de 4 joueurs » et « j'ajoute le joueur ». Cette règle suffit à éviter que deux joueurs prennent la même place.
 
-## 6. Hors périmètre du contrat actuel
+## 6. Lobby
+
+Règles fonctionnelles : `game_rules.md` §2.3, §5.5 et §6.
+
+### 6.1. Structures
+
+À ajouter dans `shared/types.ts`.
+
+```typescript
+export type LobbyStatus = "open" | "racing";
+
+export interface LobbyMember {
+    id: string;          // même identifiant que Player.id dans la Game
+    name: string;        // pseudo choisi au message "hello"
+}
+
+export interface Lobby {
+    id: string;
+    creatorId: string;
+    members: LobbyMember[];   // dans l'ordre d'arrivée dans le lobby
+    status: LobbyStatus;
+    gameId: string | null;    // course en cours, null si "open"
+}
+
+// Version allégée, envoyée dans la liste des lobbys.
+export interface LobbySummary {
+    id: string;
+    creatorName: string;
+    playerCount: number;
+    maxPlayers: number;       // MAX_PLAYERS
+    status: LobbyStatus;
+}
+
+export type LobbyErrorCode =
+    | "NOT_IDENTIFIED"        // message envoyé avant "hello"
+    | "ALREADY_IDENTIFIED"    // second "hello"
+    | "INVALID_NAME"
+    | "NAME_TAKEN"
+    | "INVALID_MESSAGE"       // JSON invalide ou message mal formé
+    | "ALREADY_IN_LOBBY"
+    | "NOT_IN_LOBBY"
+    | "LOBBY_NOT_FOUND"
+    | "LOBBY_FULL"
+    | "LOBBY_RACING"
+    | "NOT_CREATOR";
+
+export type ErrorCode = GameErrorCode | LobbyErrorCode;
+```
+
+Le Lobby Manager lève une `LobbyError(code)`, construite sur le même modèle que `GameError`.
+
+### 6.2. Pseudo
+
+- **Format :** 3 à 16 caractères, parmi les lettres, les chiffres, `_` et `-`. Les espaces au début et à la fin sont retirés avant la vérification.
+- La validation se fait **côté client et côté serveur** (exigence obligatoire du sujet).
+- Le pseudo est **unique parmi les joueurs connectés**. Sinon : `NAME_TAKEN`.
+- Le pseudo est libéré à la déconnexion.
+- C'est une solution temporaire : l'authentification remplacera plus tard le pseudo par le compte utilisateur.
+
+### 6.3. Règles
+
+| Action | Conditions | Effet |
+|---|---|---|
+| Créer | Être identifié et ne pas déjà être dans un lobby | Nouveau lobby `"open"`. Le créateur en est le premier membre. |
+| Rejoindre | Être identifié, ne pas être dans un lobby. Le lobby doit exister, être `"open"` et avoir moins de `MAX_PLAYERS` membres. | Le joueur est ajouté **à la fin** de `members`. |
+| Quitter (lobby `"open"`) | Être dans un lobby | Un membre est retiré de `members`. Si c'est **le créateur**, le lobby est **détruit**. |
+| Quitter (lobby `"racing"`) | Être dans un lobby | Appel de `leaveGame`, donc **abandon définitif**, puis le joueur est retiré de `members`. Si c'est le créateur, la course **continue**, et le lobby est détruit **à la fin de la course**. |
+| Lancer | Être **le créateur**, lobby `"open"`, au moins `MIN_PLAYERS` membres | `createGame`, puis `addPlayer` pour chaque membre **dans l'ordre de `members`**, puis `startGame`. Le lobby passe en `"racing"` avec `gameId` renseigné. |
+| Fin de course | La `Game` passe à `"finished"` (détecté dans le tick) | Si le créateur est toujours membre, le lobby repasse en `"open"` avec `gameId = null`. Sinon, il est détruit. |
+| Déconnexion | — | Même effet que « Quitter », puis le joueur est oublié et son pseudo est libéré. |
+
+Comme les joueurs sont ajoutés dans l'ordre de `members`, **l'ordre de `game.players` est l'ordre du lobby**. C'est cet ordre qui départage les égalités au classement (`game_rules.md` §5.5).
+
+Un joueur est dans **au plus un lobby** à la fois.
+
+## 7. Protocole client ↔ serveur
+
+Tous les messages sont des objets JSON avec un champ `type`. Le serveur **valide chaque message reçu** avec un type guard avant de l'utiliser.
+
+### 7.1. Client → serveur
+
+```typescript
+export type ClientMessage =
+    | HelloMessage
+    | ListLobbiesMessage
+    | CreateLobbyMessage
+    | JoinLobbyMessage
+    | LeaveLobbyMessage
+    | StartRaceMessage
+    | InputMessage;
+
+export interface HelloMessage       { type: "hello"; name: string; }
+export interface ListLobbiesMessage { type: "listLobbies"; }
+export interface CreateLobbyMessage { type: "createLobby"; }
+export interface JoinLobbyMessage   { type: "joinLobby"; lobbyId: string; }
+export interface LeaveLobbyMessage  { type: "leaveLobby"; }
+export interface StartRaceMessage   { type: "startRace"; }
+export interface InputMessage       { type: "input"; key: Key; }   // inchangé
+```
+
+| Message | Erreurs possibles | Réponse en cas de succès |
+|---|---|---|
+| `hello` | `ALREADY_IDENTIFIED`, `INVALID_NAME`, `NAME_TAKEN` | `welcome` au joueur, puis `lobbyList` |
+| `listLobbies` | `NOT_IDENTIFIED` | `lobbyList` au joueur |
+| `createLobby` | `NOT_IDENTIFIED`, `ALREADY_IN_LOBBY` | `lobbyState` au joueur, et `lobbyList` à ceux qui ne sont dans aucun lobby |
+| `joinLobby` | `NOT_IDENTIFIED`, `ALREADY_IN_LOBBY`, `LOBBY_NOT_FOUND`, `LOBBY_FULL`, `LOBBY_RACING` | `lobbyState` à tous les membres, et `lobbyList` à ceux qui ne sont dans aucun lobby |
+| `leaveLobby` | `NOT_IDENTIFIED`, `NOT_IN_LOBBY` | `lobbyState` (ou `lobbyClosed`) aux membres restants, `lobbyList` au joueur qui part et à ceux qui ne sont dans aucun lobby |
+| `startRace` | `NOT_IDENTIFIED`, `NOT_IN_LOBBY`, `NOT_CREATOR`, `LOBBY_RACING`, `NOT_ENOUGH_PLAYERS` | `lobbyState` (`"racing"`) aux membres, puis des `state` à chaque tick |
+| `input` | `NOT_IDENTIFIED`. Un input reçu hors course est **ignoré** (pas d'erreur). | Aucune réponse directe. Le prochain `state` reflète le déplacement. |
+
+Un message qui n'est pas du JSON valide, ou dont le `type` ou les champs sont incorrects, donne `INVALID_MESSAGE`.
+
+### 7.2. Serveur → client
+
+```typescript
+export type ServerMessage =
+    | WelcomeMessage
+    | LobbyListMessage
+    | LobbyStateMessage
+    | LobbyClosedMessage
+    | StateMessage
+    | ErrorMessage;
+
+export interface WelcomeMessage     { type: "welcome"; playerId: string; name: string; }
+export interface LobbyListMessage   { type: "lobbyList"; lobbies: LobbySummary[]; }
+export interface LobbyStateMessage  { type: "lobbyState"; lobby: Lobby; }
+export interface LobbyClosedMessage { type: "lobbyClosed"; lobbyId: string; reason: "creatorLeft"; }
+export interface StateMessage       { type: "state"; game: Game; }        // inchangé
+export interface ErrorMessage       { type: "error"; code: ErrorCode; }   // élargi
+```
+
+| Message | Destinataires | Quand |
+|---|---|---|
+| `welcome` | Le joueur | Après un `hello` réussi. Le serveur **n'envoie plus** `welcome` dès la connexion. |
+| `lobbyList` | Le joueur qui le demande, **et automatiquement** tous les joueurs identifiés qui ne sont dans aucun lobby, à chaque changement de la liste | Création ou destruction d'un lobby, changement du nombre de joueurs ou du statut. La liste reste ainsi à jour en temps réel. |
+| `lobbyState` | Tous les membres du lobby | À chaque changement du lobby : arrivée, départ, début ou fin de course |
+| `lobbyClosed` | Les membres restants | Destruction du lobby parce que le créateur est parti. Les joueurs reviennent alors à la liste. |
+| `state` | Les joueurs de la `Game` | À chaque tick pendant le compte à rebours et la course, plus un dernier `state` quand la partie est `"finished"`. |
+| `error` | Le joueur concerné | Une requête refusée |
+
+**Noms des joueurs pendant la course :** `Game.players` ne contient que des identifiants. Le client fait le lien avec les pseudos grâce au dernier `lobbyState` reçu, et doit **conserver les pseudos** des joueurs partis en cours de route, pour les afficher dans les résultats.
+
+## 8. Scénarios de référence
+
+Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
+
+**A. Course normale à 3**
+1. Alice, Bob et Chloé envoient `hello`. Chacun reçoit `welcome` puis `lobbyList` (vide).
+2. Alice envoie `createLobby` : elle reçoit `lobbyState` (`members: [Alice]`), et Bob et Chloé reçoivent `lobbyList` (1 lobby).
+3. Bob, puis Chloé, envoient `joinLobby`. Les membres reçoivent `lobbyState` (`[Alice, Bob, Chloé]`).
+4. Bob envoie `startRace` et reçoit `error NOT_CREATOR`.
+5. Alice envoie `startRace`. Les trois reçoivent `lobbyState` (`"racing"`), puis des `state`.
+6. Course : Bob arrive, Alice arrive, puis le délai expire et Chloé est `dnf`. Les trois reçoivent le dernier `state`, puis `lobbyState` (`"open"`). Ils peuvent relancer une course.
+
+**B. Le créateur part avant la course**
+1. Le lobby d'Alice contient `[Alice, Bob]`. Alice envoie `leaveLobby` (ou ferme l'onglet).
+2. Bob reçoit `lobbyClosed` (`"creatorLeft"`) puis `lobbyList`.
+
+**C. Le créateur part pendant la course à 3**
+1. Alice se déconnecte en pleine course : elle est `abandoned` (classée dernière) et retirée de `members`. Bob et Chloé reçoivent `lobbyState`, et la course continue.
+2. Fin de course : Bob et Chloé reçoivent le dernier `state`, puis `lobbyClosed`.
+
+**D. Déconnexion dans une course à 2**
+1. Bob se déconnecte : l'engine fait gagner Alice et termine la partie.
+2. Alice reçoit le dernier `state` (`winnerId = Alice`), puis `lobbyState` (`"open"`, `[Alice]`).
+
+**E. Deux joueurs veulent la 4ᵉ place**
+1. Le lobby contient 3 joueurs. Dan et Eve envoient `joinLobby` au même moment.
+2. Les messages sont traités l'un après l'autre (§5) : le premier entre, le second reçoit `LOBBY_FULL`.
+
+## 9. Hors périmètre du contrat actuel
 
 Les éléments suivants seront développés ultérieurement :
 
-- Matchmaking automatique.
-- Gestion simultanée de plusieurs parties (aujourd'hui, une seule partie globale côté serveur).
+- **Reconnexion** (`feat/reconnection`) : identifier un joueur au-delà de sa connexion, par exemple avec un token, pour qu'il retrouve son lobby et voie les résultats. Il faudra étendre `hello` et `welcome`.
 - Mode solo.
-- Gestion des comptes utilisateurs.
-- PostgreSQL et Prisma.
-- Historique et statistiques.
 - Mode deux joueurs sur un même clavier.
+- Gestion des comptes utilisateurs (le compte remplacera le pseudo).
+- Système d'amis.
+- PostgreSQL et Prisma.
+- Historique, statistiques et classements.
 - Paramètres définitifs d'équilibrage.
 
-Le protocole JSON entre les navigateurs et le serveur (`InputMessage`, `WelcomeMessage`, `StateMessage`, `ErrorMessage`) est défini dans `shared/types.ts`.
+## 10. Répartition du travail
 
-## 7. Répartition du travail
+**Piste A — `echatela` : Game Engine**
 
-**Développeur A — `feat/websocket`**
+Engine, tests, classement final (`feat/ranking`), délai global de course, mode solo.
 
-Implémentation du serveur WebSocket, gestion des connexions, routage des commandes vers le Game Engine et diffusion des états.
+**Piste B — `C4r4cole` : WebSocket Server et Lobby Manager**
 
-**Développeur B — `feat/game-engine`**
+Lobby Manager, routage et validation des messages du §7, diffusion vers les bons destinataires, et suppression de la partie globale actuelle.
 
-Implémentation et tests des fonctions définies dans ce contrat.
-
-Les deux développeurs doivent valider ensemble toute modification du contrat partagé.
+Les deux développeurs doivent valider ensemble toute modification du contrat partagé, et en particulier les structures de `shared/types.ts`.
 
 ---
 
-**Fin du contrat — Version 0.2**
+**Fin du contrat — Version 0.3**

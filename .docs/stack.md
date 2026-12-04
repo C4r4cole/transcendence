@@ -58,7 +58,7 @@
 
 **Backend**
 - Gérer les connexions des joueurs.
-- Organiser les parties et le matchmaking.
+- Organiser les lobbys et les parties.
 - Valider les commandes reçues.
 - Calculer les positions et les trébuchements.
 - Synchroniser les participants avec WebSocket.
