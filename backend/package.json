@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -b",
+    "lint": "biome lint . ../shared",
+    "format": "biome format --write . ../shared",
+    "check": "biome check . ../shared",
     "start": "node dist/server.js"
   },
   "keywords": [],
@@ -17,6 +20,7 @@
     "fastify": "^5.12.8"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.3",
     "@types/node": "^26.6.6",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
