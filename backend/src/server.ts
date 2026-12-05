@@ -2,11 +2,14 @@ import Fastify from "fastify";
 import fastifyWebsocket from "@fastify/websocket";
 import type { WebSocket, RawData } from "ws";
 import type {
-	Key, GameStatus, GameErrorCode,
-	Game, Player,
-	InputMessage
+	Key,
+	GameStatus,
+	GameErrorCode,
+	Game,
+	Player,
+	InputMessage,
 } from "../../shared/types.js";
-import * as engine from "./game/engine.js"
+import * as engine from "./game/engine.js";
 import { randomUUID } from "crypto";
 
 const TICK_MS = 50;
@@ -22,16 +25,12 @@ let game = engine.createGame();
 games.set(game.id, game);
 
 function isInputMessage(value: unknown): value is InputMessage {
-	if (value === null || typeof value !== "object")
-		return false;
+	if (value === null || typeof value !== "object") return false;
 
-	if (!("type" in value) || !("key" in value))
-		return false;
+	if (!("type" in value) || !("key" in value)) return false;
 
-	if (value.type !== "input")
-		return false;
-	if (value.key !== "left" && value.key !== "right")
-		return false;
+	if (value.type !== "input") return false;
+	if (value.key !== "left" && value.key !== "right") return false;
 
 	return true;
 }
@@ -55,8 +54,7 @@ function tryEngine(
 
 function broadcast(game: Game) {
 	const msg = JSON.stringify({ type: "state", game });
-	for (const p of game.players)
-		clients.get(p.id)?.send(msg);
+	for (const p of game.players) clients.get(p.id)?.send(msg);
 }
 
 const onConnection = (socket: WebSocket) => {
@@ -78,7 +76,7 @@ const onConnection = (socket: WebSocket) => {
 		},
 		(code) => socket.send(JSON.stringify({ type: "error", code })),
 	);
-		broadcast(myGame);
+	broadcast(myGame);
 
 	socket.on("message", (raw) => {
 		let message: unknown;
@@ -96,8 +94,11 @@ const onConnection = (socket: WebSocket) => {
 		tryEngine(
 			myGame.id,
 			() => {
-				engine.handleInput(myGame, playerId,
-					message.key, performance.now()
+				engine.handleInput(
+					myGame,
+					playerId,
+					message.key,
+					performance.now(),
 				);
 			},
 			(code) => socket.send(JSON.stringify({ type: "error", code })),
@@ -108,21 +109,23 @@ const onConnection = (socket: WebSocket) => {
 		clients.delete(playerId);
 		tryEngine(
 			myGame.id,
-			() => { engine.leaveGame(myGame, playerId, performance.now()) },
-			(code) => console.error(`[game ${myGame.id}] leave refused: ${code}`),
+			() => {
+				engine.leaveGame(myGame, playerId, performance.now());
+			},
+			(code) =>
+				console.error(`[game ${myGame.id}] leave refused: ${code}`),
 		);
 		broadcast(myGame);
 	});
-}
+};
 
 const start = async () => {
 	try {
-		app.get("/ws", { websocket: true }, onConnection)
+		app.get("/ws", { websocket: true }, onConnection);
 
 		await app.listen({ port: 3000 });
 		console.log("server started");
-	}
-	catch (err) {
+	} catch (err) {
 		console.error(err);
 		process.exit(1);
 	}
@@ -133,7 +136,11 @@ start();
 setInterval(() => {
 	const now = performance.now();
 	for (const g of games.values()) {
-		tryEngine(g.id, () => engine.updateGame(g, now), () => { })
+		tryEngine(
+			g.id,
+			() => engine.updateGame(g, now),
+			() => {},
+		);
 		broadcast(g);
 		logState(g);
 		if (g.status === "finished") {
@@ -154,7 +161,11 @@ function shortId(id: string): string {
 
 function describePlayer(game: Game, p: Player): string {
 	const label = `${shortId(p.id)} ${p.status}`;
-	if (p.status === "finished" && p.finishedAt !== null && game.startedAt !== null) {
+	if (
+		p.status === "finished" &&
+		p.finishedAt !== null &&
+		game.startedAt !== null
+	) {
 		const seconds = (p.finishedAt - game.startedAt) / 1000;
 		return `${label} in ${seconds.toFixed(2)}s`;
 	}
@@ -164,17 +175,19 @@ function describePlayer(game: Game, p: Player): string {
 // One line per meaningful change: game status, players joining/leaving,
 // or a player finishing / abandoning / being marked dnf.
 function logState(game: Game): void {
-	const signature = game.status + "|"
-		+ game.players.map(p => `${p.id}:${p.status}`).join(",");
-	if (lastLogged.get(game.id) === signature)
-		return;
+	const signature =
+		game.status +
+		"|" +
+		game.players.map((p) => `${p.id}:${p.status}`).join(",");
+	if (lastLogged.get(game.id) === signature) return;
 	lastLogged.set(game.id, signature);
 
-	let line = `[game ${shortId(game.id)}] ${game.status}`
-		+ ` (${game.players.length} players)`;
+	let line =
+		`[game ${shortId(game.id)}] ${game.status}` +
+		` (${game.players.length} players)`;
 	if (game.players.length > 0)
-		line += ": " + game.players.map(p => describePlayer(game, p)).join(", ");
-	if (game.winnerId !== null)
-		line += ` | winner ${shortId(game.winnerId)}`;
+		line +=
+			": " + game.players.map((p) => describePlayer(game, p)).join(", ");
+	if (game.winnerId !== null) line += ` | winner ${shortId(game.winnerId)}`;
 	console.log(line);
 }
