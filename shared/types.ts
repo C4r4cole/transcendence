@@ -5,11 +5,9 @@
 
 export type Key = "left" | "right";
 
-export type GameStatus =
-	"waiting" | "countdown" | "running" | "finished";
+export type GameStatus = "waiting" | "countdown" | "running" | "finished";
 
-export type PlayerStatus =
-	"active" | "finished" | "abandoned" | "dnf";
+export type PlayerStatus = "active" | "finished" | "abandoned" | "dnf";
 
 export type GameErrorCode =
 	| "GAME_NOT_WAITING"
@@ -42,16 +40,16 @@ export interface Game {
 export type LobbyStatus = "open" | "racing";
 
 export interface LobbyMember {
-	id: string;		// same id as Player.id in the Game
-	name: string;	// nickname chosen with "hello"
+	id: string; // same id as Player.id in the Game
+	name: string; // nickname chosen with "hello"
 }
 
 export interface Lobby {
 	id: string;
 	creatorId: string;
-	members: LobbyMember[];	// in lobby join order
+	members: LobbyMember[]; // in lobby join order
 	status: LobbyStatus;
-	gameId: string | null;	// current race, null when "open"
+	gameId: string | null; // current race, null when "open"
 }
 
 // Light version sent in the lobby list.
