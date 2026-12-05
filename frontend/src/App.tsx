@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Game, ServerMessage } from "../../shared/types"
+import type { Game, ServerMessage } from "../../shared/types";
 
 function App() {
 	const [myId, setMyId] = useState<string | null>(null);
@@ -15,9 +15,15 @@ function App() {
 		socket.onmessage = (event) => {
 			const msg = JSON.parse(event.data) as ServerMessage;
 			switch (msg.type) {
-				case "welcome": setMyId(msg.playerId);  break;
-				case "state":   setGame(msg.game);      break;
-				case "error":   console.warn(msg.code); break;
+				case "welcome":
+					setMyId(msg.playerId);
+					break;
+				case "state":
+					setGame(msg.game);
+					break;
+				case "error":
+					console.warn(msg.code);
+					break;
 			}
 		};
 		socket.onerror = () => {
@@ -25,15 +31,13 @@ function App() {
 		};
 
 		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.repeat)
-				return;
-			if (socket.readyState !== WebSocket.OPEN)
-				return;
+			if (event.repeat) return;
+			if (socket.readyState !== WebSocket.OPEN) return;
 			if (event.key === "ArrowLeft" || event.key.toLowerCase() === "a") {
-				socket.send(JSON.stringify({type: "input", key: "left"}))
+				socket.send(JSON.stringify({ type: "input", key: "left" }));
 			}
 			if (event.key === "ArrowRight" || event.key.toLowerCase() === "d") {
-				socket.send(JSON.stringify({type: "input", key: "right"}))
+				socket.send(JSON.stringify({ type: "input", key: "right" }));
 			}
 		};
 
@@ -45,7 +49,7 @@ function App() {
 		};
 	}, []);
 
-	const me = game?.players.find(p => p.id === myId);
+	const me = game?.players.find((p) => p.id === myId);
 	return (
 		<main>
 			<h1>42 Choubidoux</h1>
