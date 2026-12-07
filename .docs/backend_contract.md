@@ -342,7 +342,7 @@ Le Lobby Manager lève une `LobbyError(code)`, construite sur le même modèle q
 | Fin de course | La `Game` passe à `"finished"` (détecté dans le tick) | Si le créateur est toujours membre, le lobby repasse en `"open"` avec `gameId = null`. Sinon, il est détruit. |
 | Déconnexion | — | Même effet que « Quitter », puis le joueur est oublié et son pseudo est libéré. |
 
-Comme les joueurs sont ajoutés dans l'ordre de `members`, **l'ordre de `game.players` est l'ordre du lobby**. C'est cet ordre qui départage les égalités au classement (`game_rules.md` §5.5).
+Comme les joueurs sont ajoutés dans l'ordre de `members`, **l'ordre de `game.players` est l'ordre du lobby**. C'est dans cet ordre que sont affichés les joueurs non classés (`game_rules.md` §5.5).
 
 Un joueur est dans **au plus un lobby** à la fois.
 
@@ -430,7 +430,7 @@ Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
 2. Bob reçoit `lobbyClosed` (`"creatorLeft"`) puis `lobbyList`.
 
 **C. Le créateur part pendant la course à 3**
-1. Alice se déconnecte en pleine course : elle est `abandoned` (classée dernière) et retirée de `members`. Bob et Chloé reçoivent `lobbyState`, et la course continue.
+1. Alice se déconnecte en pleine course : elle est `abandoned` (non classée) et retirée de `members`. Bob et Chloé reçoivent `lobbyState`, et la course continue.
 2. Fin de course : Bob et Chloé reçoivent le dernier `state`, puis `lobbyClosed`.
 
 **D. Déconnexion dans une course à 2**
