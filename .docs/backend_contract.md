@@ -1,7 +1,7 @@
 # ft_transcendence — Backend Contract
 
-**Version :** 0.3  
-**Statut :** Validé par les deux développeurs (2026-12-04). Les §1 à §5 (Game Engine) sont alignés sur le code. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
+**Version :** 0.4 (brouillon, `feat/race-timeout`)  
+**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course** : elle reste **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) sont alignés sur le code. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
 **Périmètre :** Communication entre le serveur WebSocket, le Lobby Manager et le Game Engine, et protocole JSON entre les navigateurs et le serveur.
 
 ## 1. Architecture
@@ -114,7 +114,7 @@ Fichier : `backend/src/game/constants.ts` (valeurs provisoires, à équilibrer).
 | `BLOCK_MS` | `500` | Durée du blocage après trébuchement |
 | `MIN_PLAYERS` | `2` | Joueurs minimum pour démarrer |
 | `MAX_PLAYERS` | `4` | Joueurs maximum par partie |
-| `RACE_ENDS_MS` | `10000` | Délai après la première arrivée (courses à 3 ou 4) |
+| `RACE_TIMEOUT_MS` | `60000` | Durée maximale d'une course, comptée depuis la fin du compte à rebours |
 
 ## 3. Fonctions du Game Engine
 
@@ -167,7 +167,10 @@ startGame(game: Game, now: number): Game
 - Vérifier qu'au moins `MIN_PLAYERS` joueurs sont présents, sinon `NOT_ENOUGH_PLAYERS`.
 - Passer `status` à `"countdown"`.
 - Définir `countdownEndsAt = now + COUNTDOWN_MS`.
+- Définir `raceEndsAt = countdownEndsAt + RACE_TIMEOUT_MS` (délai global, voir §4).
 - Retourner la partie mise à jour.
+
+Le délai part de la fin du compte à rebours : la course dure donc réellement `RACE_TIMEOUT_MS`, compte à rebours **non inclus**.
 
 Le mode solo sera pris en charge ultérieurement.
 
@@ -205,7 +208,7 @@ updateGame(game: Game, now: number): Game
 
 **Comportement :**
 - Si la partie est en `"countdown"` et que `now >= countdownEndsAt`, la passer à `"running"`, avec `startedAt = countdownEndsAt`. On prend l'instant théorique du départ et non `now`, pour ne pas dépendre de la fréquence du tick.
-- Si la partie est en `"running"`, qu'un délai de fin (`raceEndsAt`) est actif et qu'il a expiré, marquer les joueurs encore actifs comme `"dnf"` et passer la partie à `"finished"`.
+- Si la partie est en `"running"` et que le délai global (`raceEndsAt`) a expiré, marquer les joueurs encore actifs comme `"dnf"` et passer la partie à `"finished"`.
 - Retourner la partie mise à jour.
 
 Le serveur est responsable d'appeler régulièrement `updateGame()` (toutes les `TICK_MS` ms).
@@ -248,10 +251,13 @@ Point d'entrée utilisé par le serveur à la déconnexion d'un joueur.
 
 **Course à trois ou quatre joueurs :**
 - Le premier arrivé devient le vainqueur.
-- Un délai `raceEndsAt = now + RACE_ENDS_MS` démarre à cette première arrivée.
 - Les autres joueurs continuent.
-- La partie se termine lorsqu'il ne reste plus aucun joueur actif (tous ont terminé ou abandonné), ou lorsque le délai expire.
-- Les joueurs encore actifs à l'expiration du délai sont marqués `"dnf"`.
+- La partie se termine lorsqu'il ne reste plus aucun joueur actif (tous ont terminé ou abandonné), ou lorsque le délai global expire.
+
+**Délai global (toutes les courses) :**
+- `raceEndsAt = countdownEndsAt + RACE_TIMEOUT_MS` est fixé par `startGame`. Il ne change plus ensuite (la première arrivée ne le modifie pas).
+- À son expiration, les joueurs encore actifs sont marqués `"dnf"` et la partie passe à `"finished"`.
+- Si personne n'est arrivé avant l'expiration, `winnerId` reste à `null` : il n'y a pas de vainqueur. Cela vaut aussi pour une course à deux.
 
 ## 5. Convention d'implémentation
 
@@ -462,4 +468,4 @@ Les deux développeurs doivent valider ensemble toute modification du contrat pa
 
 ---
 
-**Fin du contrat — Version 0.3**
+**Fin du contrat — Version 0.4 (brouillon)**

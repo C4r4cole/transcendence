@@ -131,6 +131,7 @@ Applicable au multijoueur local et en ligne.
 - La partie se termine immédiatement.
 - Le second joueur n'a pas besoin de terminer son parcours.
 - Si un joueur abandonne ou se déconnecte, **l'autre joueur gagne** et la partie se termine.
+- Si le temps limite (§5.4) expire avant que quelqu'un arrive, la partie se termine **sans vainqueur** et les deux joueurs sont `dnf`.
 
 ### 5.3. Course à trois ou quatre joueurs
 
@@ -143,11 +144,14 @@ Applicable au multijoueur en ligne.
 
 ### 5.4. Temps limite
 
-Pour éviter qu'une partie ne reste bloquée lorsqu'un joueur ne termine pas sa course, un temps limite est déclenché après l'arrivée du premier joueur.
+Pour éviter qu'une partie ne reste bloquée (joueurs inactifs, ou course à 3 ou 4 où certains ne finissent jamais), chaque course a un **temps limite global**.
 
-À l'expiration de ce délai, la partie se termine automatiquement.
+- Il démarre à la **fin du compte à rebours**, au départ de la course.
+- Il est le même pour toutes les courses, quel que soit le nombre de joueurs.
+- La première arrivée ne le modifie pas : après elle, les autres joueurs ont le temps restant pour finir.
+- À son expiration, la partie se termine automatiquement et les joueurs encore en course sont `dnf`.
 
-La durée du délai reste à définir (paramètre de gameplay).
+La durée est un paramètre de gameplay, provisoirement fixée à 60 s (`RACE_TIMEOUT_MS`), à ajuster après les tests de jeu.
 
 ### 5.5. Classement des joueurs n'ayant pas terminé
 
