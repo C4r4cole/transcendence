@@ -8,6 +8,7 @@ import type {
 	Game,
 	Player,
 	InputMessage,
+	HelloMessage,
 } from "../../shared/types.js";
 import * as engine from "./game/engine.js";
 import { randomUUID } from "crypto";
@@ -18,7 +19,12 @@ const app = Fastify();
 
 await app.register(fastifyWebsocket);
 
-const clients = new Map<string, WebSocket>();
+type ClientConnection = {
+	socket: WebSocket;
+	name: string | null;
+};
+
+const clients = new Map<string, ClientConnection>();
 
 const games = new Map<string, Game>();
 let game = engine.createGame();
@@ -33,6 +39,22 @@ function isInputMessage(value: unknown): value is InputMessage {
 	if (value.key !== "left" && value.key !== "right") return false;
 
 	return true;
+}
+
+function isHelloMessage(value: unknown): value is HelloMessage {
+	if (value === null || typeof value !== "object") return false;
+
+	if (!("type" in value) || !("name" in value)) return false;
+
+	if (value.type !== "hello") return false;
+	if (typeof value.name != "string") return false;
+
+	return true;
+}
+
+function isValidName(value: string): boolean {
+  const regex = /^[a-zA-Z0-9_-]{3,16}$/;
+  return regex.test(value);
 }
 
 function tryEngine(
@@ -54,14 +76,14 @@ function tryEngine(
 
 function broadcast(game: Game) {
 	const msg = JSON.stringify({ type: "state", game });
-	for (const p of game.players) clients.get(p.id)?.send(msg);
+	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
 }
 
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
 
-	clients.set(playerId, socket);
+	clients.set(playerId, {socket, name : null});
 	socket.send(JSON.stringify({ type: "welcome", playerId }));
 
 	console.log("Clients connected:", clients.size);
@@ -83,6 +105,19 @@ const onConnection = (socket: WebSocket) => {
 		try {
 			message = JSON.parse(raw.toString());
 		} catch {
+			return;
+		}
+
+		if (isHelloMessage(message)) {
+			const name = message.name.trim();
+
+			if (!isValidName(name))
+			{
+				socket.send(JSON.stringify({"type":"error", "code":"INVALID_NAME"}));
+				return ;
+			}
+
+			console.log("Pseudo recu: ", name);
 			return;
 		}
 
