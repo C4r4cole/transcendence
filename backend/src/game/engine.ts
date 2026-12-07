@@ -11,7 +11,7 @@ import {
 	BLOCK_MS,
 	MIN_PLAYERS,
 	MAX_PLAYERS,
-	RACE_ENDS_MS,
+	RACE_TIMEOUT_MS,
 } from "./constants.js";
 
 export class GameError extends Error {
@@ -63,6 +63,7 @@ export function startGame(game: Game, now: number): Game {
 
 	game.status = "countdown";
 	game.countdownEndsAt = now + COUNTDOWN_MS;
+	game.raceEndsAt = game.countdownEndsAt + RACE_TIMEOUT_MS;
 	return game;
 }
 
@@ -159,7 +160,6 @@ function finishPlayer(game: Game, player: Player, now: number): void {
 
 	if (game.winnerId === null) {
 		game.winnerId = player.id;
-		if (game.players.length > 2) game.raceEndsAt = now + RACE_ENDS_MS;
 	}
 }
 
