@@ -9,6 +9,9 @@ import type {
 	Player,
 	InputMessage,
 	HelloMessage,
+	ErrorMessage,
+	WelcomeMessage,
+	LobbyListMessage,
 } from "../../shared/types.js";
 import * as engine from "./game/engine.js";
 import { randomUUID } from "crypto";
@@ -79,14 +82,19 @@ function broadcast(game: Game) {
 	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
 }
 
+
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
 
 	clients.set(playerId, {socket, name : null});
-	socket.send(JSON.stringify({ type: "welcome", playerId }));
 
 	console.log("Clients connected:", clients.size);
+
+	const sendError = (code : ErrorMessage["code"]): void => {
+		const response: ErrorMessage = {type: "error", code};
+		socket.send(JSON.stringify(response));
+	}
 
 	tryEngine(
 		myGame.id,
@@ -96,7 +104,7 @@ const onConnection = (socket: WebSocket) => {
 				engine.startGame(myGame, performance.now());
 			}
 		},
-		(code) => socket.send(JSON.stringify({ type: "error", code })),
+		sendError,
 	);
 	broadcast(myGame);
 
@@ -109,13 +117,29 @@ const onConnection = (socket: WebSocket) => {
 		}
 
 		if (isHelloMessage(message)) {
+			const clientConnection = clients.get(playerId);
+
+			if (clientConnection === undefined) return;
+			if (clientConnection.name !== null) {
+				sendError("ALREADY_IDENTIFIED");
+				return;
+			}
+
 			const name = message.name.trim();
 
 			if (!isValidName(name))
 			{
-				socket.send(JSON.stringify({"type":"error", "code":"INVALID_NAME"}));
+				sendError("INVALID_NAME");
 				return ;
 			}
+
+			clientConnection.name = name;
+
+			const welcomeResponse: WelcomeMessage = {type: "welcome", playerId, name};
+			socket.send(JSON.stringify(welcomeResponse));
+
+			const lobbyListResponse: LobbyListMessage = {type: "lobbyList", lobbies: []};
+			socket.send(JSON.stringify(lobbyListResponse));
 
 			console.log("Pseudo recu: ", name);
 			return;
@@ -136,7 +160,8 @@ const onConnection = (socket: WebSocket) => {
 					performance.now(),
 				);
 			},
-			(code) => socket.send(JSON.stringify({ type: "error", code })),
+			sendError,
+
 		);
 		broadcast(myGame);
 	});
