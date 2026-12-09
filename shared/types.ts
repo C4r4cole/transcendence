@@ -22,6 +22,7 @@ export interface Player {
 	blockedUntil: number;
 	status: PlayerStatus;
 	finishedAt: number | null;
+	rank: number | null; // 1 beeing the 1st
 }
 
 export interface Game {
@@ -31,7 +32,6 @@ export interface Game {
 	finishDistance: number;
 	countdownEndsAt: number | null;
 	startedAt: number | null;
-	winnerId: string | null;
 	raceEndsAt: number | null;
 }
 

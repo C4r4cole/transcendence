@@ -178,7 +178,7 @@ function logState(game: Game): void {
 	const signature =
 		game.status +
 		"|" +
-		game.players.map((p) => `${p.id}:${p.status}`).join(",");
+		game.players.map((p) => `${p.id}:${p.status}:${p.rank}`).join(",");
 	if (lastLogged.get(game.id) === signature) return;
 	lastLogged.set(game.id, signature);
 
@@ -188,6 +188,12 @@ function logState(game: Game): void {
 	if (game.players.length > 0)
 		line +=
 			": " + game.players.map((p) => describePlayer(game, p)).join(", ");
-	if (game.winnerId !== null) line += ` | winner ${shortId(game.winnerId)}`;
+	const ranked = game.players
+		.filter((p) => p.rank !== null)
+		.sort((a, b) => (a.rank as number) - (b.rank as number));
+	if (ranked.length > 0)
+		line +=
+			" | ranking " +
+			ranked.map((p) => `${p.rank}. ${shortId(p.id)}`).join(", ");
 	console.log(line);
 }

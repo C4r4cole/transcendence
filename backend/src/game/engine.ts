@@ -51,6 +51,7 @@ export function addPlayer(game: Game, playerId: string): Player {
 		blockedUntil: 0,
 		status: "active",
 		finishedAt: null,
+		rank: null,
 	};
 	game.players.push(player);
 	return player;
@@ -157,10 +158,17 @@ function advance(game: Game, now: number): void {
 function finishPlayer(game: Game, player: Player, now: number): void {
 	player.status = "finished";
 	player.finishedAt = now;
+	player.rank = getNextRank(game);
+}
 
-	if (game.winnerId === null) {
-		game.winnerId = player.id;
+function getNextRank(game: Game): number {
+	let maxRank = 0;
+
+	for (const p of game.players) {
+		if (p.rank !== null && p.rank > maxRank)
+			maxRank = p.rank
 	}
+	return maxRank + 1;
 }
 
 function checkRaceEnd(game: Game): void {
