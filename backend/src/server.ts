@@ -12,6 +12,7 @@ import type {
 	Lobby,
 	LobbyListMessage,
 	LobbyMember,
+	LobbyStateMessage,
 	Player,
 	WelcomeMessage,
 } from "../../shared/types.js";
@@ -192,6 +193,13 @@ const onConnection = (socket: WebSocket) => {
 			clientConnection.lobbyId = lobby.id;
 
 			lobbies.set(lobby.id, lobby);
+
+			const lobbyStateResponse: LobbyStateMessage = {
+				type: "lobbyState",
+				lobby: lobby,
+			};
+
+			socket.send(JSON.stringify(lobbyStateResponse));
 
 			return;
 		}
