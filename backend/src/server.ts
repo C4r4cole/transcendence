@@ -3,12 +3,15 @@ import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { WebSocket } from "ws";
 import type {
+	CreateLobbyMessage,
 	ErrorMessage,
 	Game,
 	GameErrorCode,
 	HelloMessage,
 	InputMessage,
+	Lobby,
 	LobbyListMessage,
+	LobbyMember,
 	Player,
 	WelcomeMessage,
 } from "../../shared/types.js";
@@ -23,9 +26,11 @@ await app.register(fastifyWebsocket);
 type ClientConnection = {
 	socket: WebSocket;
 	name: string | null;
+	lobbyId: string | null;
 };
 
 const clients = new Map<string, ClientConnection>();
+const lobbies = new Map<string, Lobby>();
 
 const games = new Map<string, Game>();
 let game = engine.createGame();
@@ -49,6 +54,16 @@ function isHelloMessage(value: unknown): value is HelloMessage {
 
 	if (value.type !== "hello") return false;
 	if (typeof value.name !== "string") return false;
+
+	return true;
+}
+
+function isCreateLobbyMessage(value: unknown): value is CreateLobbyMessage {
+	if (value === null || typeof value !== "object") return false;
+
+	if (!("type" in value)) return false;
+
+	if (value.type !== "createLobby") return false;
 
 	return true;
 }
@@ -84,7 +99,12 @@ const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
 
-	clients.set(playerId, { socket, name: null });
+	const clientConnection: ClientConnection = {
+		socket,
+		name: null,
+		lobbyId: null,
+	};
+	clients.set(playerId, clientConnection);
 
 	console.log("Clients connected:", clients.size);
 
@@ -114,9 +134,6 @@ const onConnection = (socket: WebSocket) => {
 		}
 
 		if (isHelloMessage(message)) {
-			const clientConnection = clients.get(playerId);
-
-			if (clientConnection === undefined) return;
 			if (clientConnection.name !== null) {
 				sendError("ALREADY_IDENTIFIED");
 				return;
@@ -145,6 +162,37 @@ const onConnection = (socket: WebSocket) => {
 			socket.send(JSON.stringify(lobbyListResponse));
 
 			console.log("Pseudo recu: ", name);
+			return;
+		}
+
+		if (isCreateLobbyMessage(message)) {
+			if (clientConnection.name === null) {
+				sendError("NOT_IDENTIFIED");
+				return;
+			}
+
+			if (clientConnection.lobbyId !== null) {
+				sendError("ALREADY_IN_LOBBY");
+				return;
+			}
+
+			const member: LobbyMember = {
+				id: playerId,
+				name: clientConnection.name,
+			};
+
+			const lobby: Lobby = {
+				id: randomUUID(),
+				creatorId: playerId,
+				members: [member],
+				status: "open",
+				gameId: null,
+			};
+
+			clientConnection.lobbyId = lobby.id;
+
+			lobbies.set(lobby.id, lobby);
+
 			return;
 		}
 
