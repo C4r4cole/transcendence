@@ -1,20 +1,18 @@
-import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
-import type { WebSocket, RawData } from "ws";
+import Fastify from "fastify";
+import type { WebSocket } from "ws";
 import type {
-	Key,
-	GameStatus,
-	GameErrorCode,
-	Game,
-	Player,
-	InputMessage,
-	HelloMessage,
 	ErrorMessage,
-	WelcomeMessage,
+	Game,
+	GameErrorCode,
+	HelloMessage,
+	InputMessage,
 	LobbyListMessage,
+	Player,
+	WelcomeMessage,
 } from "../../shared/types.js";
 import * as engine from "./game/engine.js";
-import { randomUUID } from "crypto";
 
 const TICK_MS = 50;
 
@@ -50,14 +48,14 @@ function isHelloMessage(value: unknown): value is HelloMessage {
 	if (!("type" in value) || !("name" in value)) return false;
 
 	if (value.type !== "hello") return false;
-	if (typeof value.name != "string") return false;
+	if (typeof value.name !== "string") return false;
 
 	return true;
 }
 
 function isValidName(value: string): boolean {
-  const regex = /^[a-zA-Z0-9_-]{3,16}$/;
-  return regex.test(value);
+	const regex = /^[a-zA-Z0-9_-]{3,16}$/;
+	return regex.test(value);
 }
 
 function tryEngine(
@@ -82,19 +80,18 @@ function broadcast(game: Game) {
 	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
 }
 
-
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
 
-	clients.set(playerId, {socket, name : null});
+	clients.set(playerId, { socket, name: null });
 
 	console.log("Clients connected:", clients.size);
 
-	const sendError = (code : ErrorMessage["code"]): void => {
-		const response: ErrorMessage = {type: "error", code};
+	const sendError = (code: ErrorMessage["code"]): void => {
+		const response: ErrorMessage = { type: "error", code };
 		socket.send(JSON.stringify(response));
-	}
+	};
 
 	tryEngine(
 		myGame.id,
@@ -127,18 +124,24 @@ const onConnection = (socket: WebSocket) => {
 
 			const name = message.name.trim();
 
-			if (!isValidName(name))
-			{
+			if (!isValidName(name)) {
 				sendError("INVALID_NAME");
-				return ;
+				return;
 			}
 
 			clientConnection.name = name;
 
-			const welcomeResponse: WelcomeMessage = {type: "welcome", playerId, name};
+			const welcomeResponse: WelcomeMessage = {
+				type: "welcome",
+				playerId,
+				name,
+			};
 			socket.send(JSON.stringify(welcomeResponse));
 
-			const lobbyListResponse: LobbyListMessage = {type: "lobbyList", lobbies: []};
+			const lobbyListResponse: LobbyListMessage = {
+				type: "lobbyList",
+				lobbies: [],
+			};
 			socket.send(JSON.stringify(lobbyListResponse));
 
 			console.log("Pseudo recu: ", name);
@@ -161,7 +164,6 @@ const onConnection = (socket: WebSocket) => {
 				);
 			},
 			sendError,
-
 		);
 		broadcast(myGame);
 	});
@@ -246,8 +248,7 @@ function logState(game: Game): void {
 		`[game ${shortId(game.id)}] ${game.status}` +
 		` (${game.players.length} players)`;
 	if (game.players.length > 0)
-		line +=
-			": " + game.players.map((p) => describePlayer(game, p)).join(", ");
+		line += `: ${game.players.map((p) => describePlayer(game, p)).join(", ")}`;
 	if (game.winnerId !== null) line += ` | winner ${shortId(game.winnerId)}`;
 	console.log(line);
 }

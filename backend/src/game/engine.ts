@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type {
 	Game,
-	Player,
-	Key,
 	GameErrorCode,
+	Key,
+	Player,
 } from "../../../shared/types.js";
 import {
-	FINISH_DISTANCE,
-	COUNTDOWN_MS,
 	BLOCK_MS,
-	MIN_PLAYERS,
+	COUNTDOWN_MS,
+	FINISH_DISTANCE,
 	MAX_PLAYERS,
+	MIN_PLAYERS,
 	RACE_TIMEOUT_MS,
 } from "./constants.js";
 
