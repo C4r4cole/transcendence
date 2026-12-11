@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
+import { MAX_PLAYERS } from "./game/constants.js";
 import type { WebSocket } from "ws";
 import type {
 	CreateLobbyMessage,
@@ -13,6 +14,7 @@ import type {
 	LobbyListMessage,
 	LobbyMember,
 	LobbyStateMessage,
+	LobbySummary,
 	Player,
 	WelcomeMessage,
 } from "../../shared/types.js";
@@ -96,6 +98,30 @@ function broadcast(game: Game) {
 	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
 }
 
+function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
+	const lobbiesSummaries: LobbySummary[] = [];
+	for (const l of lobbies.values()) {
+		let creatorName: string = "";
+		for (const m of l.members) {
+			if (l.creatorId === m.id) {
+				creatorName = m.name;
+			}
+		}
+
+		const lobbySummary: LobbySummary = {
+			id: l.id,
+			creatorName: creatorName,
+			playerCount: l.members.length,
+			maxPlayers: MAX_PLAYERS,
+			status: l.status,
+		};
+
+		lobbiesSummaries.push(lobbySummary);
+	}
+
+	return lobbiesSummaries;
+}
+
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
@@ -156,9 +182,11 @@ const onConnection = (socket: WebSocket) => {
 			};
 			socket.send(JSON.stringify(welcomeResponse));
 
+			const lobbyList = buildLobbyList(lobbies);
+
 			const lobbyListResponse: LobbyListMessage = {
 				type: "lobbyList",
-				lobbies: [],
+				lobbies: lobbyList,
 			};
 			socket.send(JSON.stringify(lobbyListResponse));
 
