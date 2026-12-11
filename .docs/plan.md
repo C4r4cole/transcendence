@@ -45,10 +45,10 @@ Objectif : partir d'une `dev` propre avant de se répartir le travail.
 - [x] **Décider ensemble** des paramètres de `game_rules.md` §9 (v1.1, 2026-12-04) :
   - ✅ Pas de matchmaking automatique : un **lobby**, et la course est **lancée par les joueurs** quand les amis sont connectés.
   - ✅ Course à deux : un abandon ou une déconnexion fait gagner l'autre joueur.
-  - ✅ Joueurs `dnf` classés selon la **distance parcourue**.
+  - ✅ ~~Joueurs `dnf` classés selon la distance parcourue.~~ Révisé le 2026-12-07 : seuls les joueurs **arrivés** sont classés, `dnf` et abandons sont **non classés** (`game_rules.md` v1.2 §5.5).
   - ⏸ Paramètres de gameplay (distances, durée du blocage, délais) : en suspens jusqu'aux tests de jeu.
   - ✅ Lobby : on le rejoint depuis une **liste**, le **créateur** est le seul à lancer la course, et le lobby est **détruit** si le créateur le quitte.
-  - ✅ Classement : les abandons sont **derniers**, et les égalités se départagent par l'**ordre d'arrivée dans le lobby**.
+  - ✅ Classement : les non-classés sont affichés dans l'**ordre d'arrivée dans le lobby**. Pas d'égalité entre arrivés : le rang est attribué au franchissement de la ligne.
   - ✅ Les courses en multijoueur local **ne sont pas enregistrées**.
   - ✅ Si le créateur quitte pendant une course, la course continue (il est compté comme abandon) et le lobby est détruit à la fin.
   - ✅ Une déconnexion pendant une course est un **abandon définitif** : pas de reprise de place à la reconnexion.
@@ -70,7 +70,7 @@ Modules concernés : **Jeu complet**, **Multiplayer 3+**, et une partie de **Des
 |---|---|---|
 | `test/game-engine` | Mettre en place un runner de tests (à choisir : `node:test` ou `vitest`) et tester l'engine : alternance, trébuchement, blocage, fin à 2, fin à 3 ou 4 avec délai, `dnf`, abandon pendant le compte à rebours, `leaveGame` en `waiting`. | Tous les cas de `backend_contract.md` §3 et §4 sont couverts. |
 | `feat/race-timeout` | Ajouter un délai global de course (constat 7) : engine, constante et mise à jour du contrat. Sa durée exacte est un paramètre de gameplay, donc on met une valeur provisoire. | Une partie ne peut plus rester bloquée indéfiniment. |
-| `feat/ranking` | Calculer le **classement final** : les arrivés dans l'ordre d'arrivée, puis les `dnf` selon la distance parcourue, puis les abandons. Les égalités se départagent par l'ordre dans le lobby (`game_rules.md` §5.5). C'est une règle de jeu, donc elle va dans l'engine (avec une mise à jour du contrat) et elle doit être testée. | Le classement est calculé par l'engine, et le front ne fait que l'afficher. |
+| `feat/ranking` | Attribuer le **rang** au joueur **au moment où il franchit la ligne**. Les `dnf` et les abandons ne sont pas classés, et sont affichés dans l'ordre du lobby (`game_rules.md` §5.5). C'est une règle de jeu, donc elle va dans l'engine (avec une mise à jour du contrat) et elle doit être testée. | Le classement est calculé par l'engine, et le front ne fait que l'afficher. |
 | `feat/game-ui` | Écran de course : piste, un couloir par joueur, mise en évidence de « moi », compte à rebours 3-2-1-GO, retour visuel du trébuchement, écran de résultats (classement, temps, abandons, dnf). | On peut jouer une course de 2 à 4 joueurs uniquement avec le visuel, sans regarder les logs. |
 | `feat/local-multiplayer` | Mode 2 joueurs sur un clavier (←→ et A/D). C'est **à concevoir d'abord** : l'engine doit-il gérer 2 joueurs sur une seule connexion, ou est-ce le serveur ? Cela modifie le contrat, donc à valider avec B. | Deux joueurs sur une même machine s'affrontent. |
 | `feat/solo-mode` | Course solo : `MIN_PLAYERS` dépend alors du mode, et le temps final est affiché. Ce n'est plus optionnel, car le solo alimente le meilleur temps et le **classement solo** (module stats). | Un joueur seul peut finir une course, et son temps est disponible pour être enregistré. |

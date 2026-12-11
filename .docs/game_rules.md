@@ -1,6 +1,6 @@
 # ft_transcendence — Cahier des charges fonctionnel
 
-**Version :** 1.1  
+**Version :** 1.3  
 **Type :** Jeu de course à pied multijoueur en 2D  
 **Statut :** Règles principales définies — paramètres d'équilibrage à préciser après les premiers tests de jeu
 
@@ -129,8 +129,8 @@ Applicable au multijoueur local et en ligne.
 
 - Le premier joueur à franchir la ligne d'arrivée est déclaré vainqueur.
 - La partie se termine immédiatement.
-- Le second joueur n'a pas besoin de terminer son parcours.
-- Si un joueur abandonne ou se déconnecte, **l'autre joueur gagne** et la partie se termine.
+- Le second joueur n'a pas besoin de terminer son parcours : il est non classé (`dnf`).
+- Si un joueur abandonne ou se déconnecte, **l'autre joueur gagne par forfait** (§5.5) et la partie se termine. Cela vaut aussi pendant le compte à rebours : la victoire est alors prononcée au départ de la course.
 - Si le temps limite (§5.4) expire avant que quelqu'un arrive, la partie se termine **sans vainqueur** et les deux joueurs sont `dnf`.
 
 ### 5.3. Course à trois ou quatre joueurs
@@ -139,8 +139,12 @@ Applicable au multijoueur en ligne.
 
 - Le premier joueur qui franchit la ligne d'arrivée est déclaré vainqueur.
 - Les autres joueurs continuent leur course.
-- Le classement est établi dans l'ordre de franchissement de la ligne d'arrivée, puis selon les règles du §5.5 pour les joueurs qui n'ont pas terminé.
-- La partie se termine lorsque tous les joueurs ont terminé ou lorsqu'un temps limite est atteint.
+- Seuls les joueurs qui franchissent la ligne sont classés, dans l'ordre de franchissement (§5.5).
+- **Dès qu'il ne reste plus qu'un seul coureur** (les autres ont terminé ou abandonné), la partie se termine. Ce dernier coureur est non classé (`dnf`) : courir seul pour une dernière place n'a pas d'intérêt.
+- Si tous les autres ont abandonné **avant que quelqu'un ait franchi la ligne**, le dernier coureur gagne **par forfait** (§5.5), comme à deux.
+- La partie se termine aussi lorsque le temps limite est atteint (§5.4).
+
+Exemple : à trois, A franchit la ligne (1ᵉʳ, vainqueur), puis B (2ᵉ). C est le dernier en course : la partie s'arrête et C est `dnf`.
 
 ### 5.4. Temps limite
 
@@ -153,15 +157,25 @@ Pour éviter qu'une partie ne reste bloquée (joueurs inactifs, ou course à 3 o
 
 La durée est un paramètre de gameplay, provisoirement fixée à 60 s (`RACE_TIMEOUT_MS`), à ajuster après les tests de jeu.
 
-### 5.5. Classement des joueurs n'ayant pas terminé
+### 5.5. Classement
 
-Le classement final suit cet ordre :
+Comme dans une vraie course, **seuls les joueurs qui franchissent la ligne d'arrivée sont classés**.
 
-1. **Les joueurs arrivés**, dans l'ordre de franchissement de la ligne.
-2. **Les joueurs `dnf`** (pas arrivés à l'expiration du délai), **selon la distance parcourue** : le plus avancé est le mieux classé.
-3. **Les joueurs ayant abandonné** (ou s'étant déconnectés) : **toujours derniers**.
+- **Joueurs arrivés :** ils reçoivent leur rang (1ᵉʳ, 2ᵉ...) **au moment où ils franchissent la ligne**, dans l'ordre où le serveur traite leur dernier appui.
+- **Joueurs non classés :** ils n'ont pas de rang. Deux cas, affichés différemment :
+  - **DNF** (*Did Not Finish*) : le joueur était encore en course quand la partie s'est terminée, soit à l'expiration du temps limite (§5.4), soit parce qu'il était le dernier coureur restant (§5.2, §5.3).
+  - **Abandon** : le joueur a quitté la course ou s'est déconnecté (§6).
+- **Affichage des résultats :** d'abord les joueurs classés par rang, puis les non classés dans l'**ordre d'arrivée dans le lobby**.
 
-**Égalités :** à distance égale entre `dnf`, ou entre plusieurs abandons, on départage selon l'**ordre d'arrivée dans le lobby**.
+**Pas d'égalité possible entre joueurs arrivés :** le serveur traite les messages un par un. Le premier appui traité qui fait franchir la ligne prend le rang, même si deux joueurs ont appuyé « en même temps ». Le rang ne se déduit donc pas en comparant les temps d'arrivée : il est attribué au franchissement.
+
+La distance parcourue par les joueurs non classés n'intervient pas dans le classement.
+
+**Vainqueur et classement sont deux notions distinctes.** Le classement mesure une performance (l'ordre de franchissement, avec un temps). Le vainqueur est le résultat du match :
+
+- En temps normal, le vainqueur est le joueur classé 1ᵉʳ.
+- **Victoire par forfait :** si tous les adversaires ont abandonné avant que quelqu'un franchisse la ligne, le dernier coureur restant est vainqueur, **sans être classé** (ni rang, ni temps). C'est comme au tennis : un match gagné par forfait n'a pas de score.
+- S'il n'y a ni joueur arrivé ni forfait (temps limite expiré), il n'y a **pas de vainqueur**.
 
 ## 6. Gestion des déconnexions
 
@@ -173,7 +187,7 @@ En multijoueur en ligne, lorsqu'un joueur se déconnecte pendant une course, il 
 - Son abandon est pris en compte dans les résultats.
 - Les autres participants peuvent poursuivre la course, sauf si une règle de fin de partie s'applique.
 
-Dans une course à deux joueurs, l'abandon ou la déconnexion d'un participant donne la victoire à l'autre, et la partie se termine (voir §5.2).
+Dans une course à deux joueurs, l'abandon ou la déconnexion d'un participant donne la victoire à l'autre, et la partie se termine (voir §5.2). À trois ou quatre, la partie se termine dès qu'il ne reste qu'un coureur (voir §5.3).
 
 ## 7. Résultats et historique
 
@@ -205,10 +219,12 @@ Le développement devra privilégier :
 ### 9.1. Décisions prises (2026-12-04)
 
 - **Abandon ou déconnexion dans une course à deux :** l'autre joueur gagne (§5.2, §6).
-- **Classement des joueurs n'ayant pas terminé :** selon la distance parcourue (§5.5).
+- **Classement (révisé le 2026-12-07) :** seuls les joueurs arrivés sont classés, avec un rang attribué au franchissement de la ligne. Les joueurs `dnf` et ceux qui ont abandonné ne sont pas classés, et sont affichés séparément, dans l'ordre du lobby (§5.5).
 - **Lancement des parties en ligne :** pas de matchmaking automatique, mais un lobby (§2.3).
 - **Lobby :** on le rejoint depuis une liste (les amis viendront plus tard). Le créateur est le seul à pouvoir lancer la course, et le lobby est détruit s'il le quitte (§2.3).
-- **Classement :** les abandons sont toujours derniers. Les égalités se départagent par l'ordre d'arrivée dans le lobby (§5.5).
+- **Vainqueur et forfait (2026-12-11) :** le vainqueur est le 1ᵉʳ classé, ou, si tous les adversaires ont abandonné avant toute arrivée, le dernier coureur restant (victoire par forfait, sans rang ni temps). Un abandon pendant le compte à rebours compte comme un abandon normal (§5.2, §5.5).
+- **Dernier coureur restant (2026-12-11) :** à 3 ou 4 joueurs, la partie se termine dès qu'il ne reste qu'un coureur, qui est `dnf` (§5.3).
+- **Temps limite (2026-12-07) :** un temps limite global démarre à la fin du compte à rebours, pour toutes les courses (§5.4).
 - **Créateur qui quitte pendant une course :** la course continue, il est compté comme ayant abandonné, et le lobby est détruit à la fin (§2.3).
 - **Déconnexion pendant une course :** l'abandon est définitif, il n'y a pas de reprise de place à la reconnexion. À revoir si besoin (§6).
 - **Mode solo :** le meilleur temps est enregistré, et il y a un classement solo (§5.1).
@@ -221,12 +237,12 @@ Ils seront fixés d'après le ressenti lors des tests de jeu :
 - La distance de course.
 - La distance parcourue par appui valide.
 - La durée du blocage après un trébuchement.
-- La durée limite après l'arrivée du vainqueur.
+- La durée du temps limite global de course.
 
 ### 9.3. Questions encore ouvertes
 
-Aucune question ouverte en dehors des paramètres de gameplay (§9.2).
+- **Statistiques :** comment compter un DNF ou un abandon dans les statistiques du joueur (défaite, catégorie à part...) ? À décider avant de concevoir le schéma de la BDD pour le module *Game statistics and match history*.
 
 ---
 
-**Fin du cahier des charges fonctionnel — Version 1.1**
+**Fin du cahier des charges fonctionnel — Version 1.3**

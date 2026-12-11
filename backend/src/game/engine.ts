@@ -51,6 +51,7 @@ export function addPlayer(game: Game, playerId: string): Player {
 		blockedUntil: 0,
 		status: "active",
 		finishedAt: null,
+		rank: null,
 	};
 	game.players.push(player);
 	return player;
@@ -95,7 +96,7 @@ export function handleInput(
 
 	if (player.position >= game.finishDistance) {
 		finishPlayer(game, player, now);
-		checkRaceEnd(game);
+		checkRaceEnd(game, now);
 	}
 	return player;
 }
@@ -116,7 +117,7 @@ export function abandonPlayer(
 	advance(game, now);
 	if (game.status !== "finished" && player.status === "active") {
 		player.status = "abandoned";
-		checkRaceEnd(game);
+		checkRaceEnd(game, now);
 	}
 	return player;
 }
@@ -142,38 +143,45 @@ function advance(game: Game, now: number): void {
 		game.startedAt = game.countdownEndsAt;
 	}
 
-	if (
-		game.status === "running" &&
-		game.raceEndsAt !== null &&
-		now >= game.raceEndsAt
-	) {
+	checkRaceEnd(game, now);
+}
+
+function finishPlayer(game: Game, player: Player, now: number): void {
+	player.finishedAt = now;
+	player.status = "finished";
+	player.rank = getNextRank(game);
+	if (player.rank === 1) game.winnerId = player.id;
+}
+
+function getNextRank(game: Game): number {
+	let maxRank = 0;
+
+	for (const p of game.players) {
+		if (p.rank !== null && p.rank > maxRank) maxRank = p.rank;
+	}
+	return maxRank + 1;
+}
+
+function checkRaceEnd(game: Game, now: number): void {
+	if (game.status !== "running") return;
+
+	// if timeout is passed
+	if (game.raceEndsAt !== null && now >= game.raceEndsAt) {
 		for (const p of game.players) {
 			if (p.status === "active") p.status = "dnf";
 		}
 		game.status = "finished";
 	}
-}
 
-function finishPlayer(game: Game, player: Player, now: number): void {
-	player.status = "finished";
-	player.finishedAt = now;
+	const actives = game.players.filter((p) => p.status === "active");
 
-	if (game.winnerId === null) {
-		game.winnerId = player.id;
-	}
-}
-
-function checkRaceEnd(game: Game): void {
-	const active = game.players.filter((p) => p.status === "active");
-
-	if (game.players.length === 2) {
-		if (game.winnerId === null && active.length === 1)
-			game.winnerId = active[0].id;
+	if (actives.length <= 1) {
 		game.status = "finished";
-		return;
+		if (actives.length === 1) {
+			if (game.winnerId === null) game.winnerId = actives[0].id;
+			actives[0].status = "dnf";
+		}
 	}
-
-	if (active.length === 0) game.status = "finished";
 }
 
 function findPlayer(game: Game, playerId: string): Player | undefined {
