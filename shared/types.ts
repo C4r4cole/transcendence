@@ -1,5 +1,4 @@
 // Shared types between backend and frontend.
-// Source of truth: .docs/backend_contract.md (v0.3).
 
 // ─── Game (contract §2) ──────────────────────────────────────────────
 
@@ -33,6 +32,7 @@ export interface Game {
 	countdownEndsAt: number | null;
 	startedAt: number | null;
 	raceEndsAt: number | null;
+	winnerId: string | null;
 }
 
 // ─── Lobby (contract §6) ─────────────────────────────────────────────

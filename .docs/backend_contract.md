@@ -1,7 +1,7 @@
 # ft_transcendence — Backend Contract
 
-**Version :** 0.4 (brouillon, `feat/race-timeout`)  
-**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course** : elle reste **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) sont alignés sur le code. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
+**Version :** 0.5 (brouillon, `feat/ranking`)  
+**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course**. La v0.5 ajoute le **classement** (`Player.rank`), la **victoire par forfait** et la **fin de course quand il ne reste qu'un coureur**. Les v0.4 et v0.5 restent **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) décrivent le comportement attendu de `feat/ranking`. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
 **Périmètre :** Communication entre le serveur WebSocket, le Lobby Manager et le Game Engine, et protocole JSON entre les navigateurs et le serveur.
 
 ## 1. Architecture
@@ -64,6 +64,7 @@ export interface Player {
     blockedUntil: number;
     status: PlayerStatus;
     finishedAt: number | null;
+    rank: number | null;      // 1 = premier arrivé, null = non classé
 }
 
 export interface Game {
@@ -73,8 +74,8 @@ export interface Game {
     finishDistance: number;
     countdownEndsAt: number | null;
     startedAt: number | null;
-    winnerId: string | null;
     raceEndsAt: number | null;
+    winnerId: string | null;  // null = pas (encore) de vainqueur
 }
 ```
 
@@ -82,7 +83,12 @@ Les instants temporels sont exprimés en millisecondes. Ils sont fournis par l'a
 
 Le moteur ne lit jamais l'horloge lui-même, ce qui le rend déterministe et testable.
 
-`dnf` signifie *Did Not Finish* : le joueur n'a pas terminé dans le délai imparti.
+`dnf` signifie *Did Not Finish* : le joueur était encore en course quand la partie s'est terminée (délai expiré, ou fin de course décrite au §4).
+
+**Classement et vainqueur** sont deux notions distinctes (`game_rules.md` §5.5) :
+- `rank` mesure la **performance** : il n'est attribué qu'aux joueurs qui franchissent la ligne, dans l'ordre de franchissement. Un joueur classé a toujours un `finishedAt`.
+- `winnerId` donne le **résultat** du match. C'est le joueur de rang 1, sauf en cas de **victoire par forfait** (§4) : le vainqueur n'a alors ni rang ni `finishedAt`.
+- Invariant : si un joueur a `rank === 1`, alors `winnerId` vaut son `id`.
 
 ### 2.1. Erreurs
 
@@ -152,6 +158,7 @@ addPlayer(game: Game, playerId: string): Player
   - `blockedUntil = 0`
   - `status = "active"`
   - `finishedAt = null`
+  - `rank = null`
 - Ajouter le joueur à `game.players`.
 - Retourner le joueur créé.
 
@@ -192,7 +199,11 @@ handleInput(
 - Ignorer la commande si la course n'est pas en cours, si le joueur n'est plus actif, ou s'il est bloqué (`now < blockedUntil`).
 - Si la touche est différente de `lastKey` (ou si `lastKey` vaut `null`), alors l'alternance est correcte : `position` augmente de 1 et `lastKey` prend la valeur de la touche.
 - Si la touche est identique à `lastKey`, le joueur trébuche : `blockedUntil = now + BLOCK_MS`, et **`lastKey` repasse à `null`**.
-- Si le joueur atteint `finishDistance`, marquer son statut `"finished"` et enregistrer `finishedAt = now`, puis évaluer la fin de course (§4).
+- Si le joueur atteint `finishDistance` :
+  - marquer son statut `"finished"` et enregistrer `finishedAt = now` ;
+  - lui attribuer le rang suivant (plus grand rang déjà attribué + 1) ;
+  - s'il est rang 1, définir `winnerId` = son `id` ;
+  - puis évaluer la fin de course (§4).
 - Retourner le joueur actualisé.
 
 **Règles retenues :**
@@ -208,8 +219,10 @@ updateGame(game: Game, now: number): Game
 
 **Comportement :**
 - Si la partie est en `"countdown"` et que `now >= countdownEndsAt`, la passer à `"running"`, avec `startedAt = countdownEndsAt`. On prend l'instant théorique du départ et non `now`, pour ne pas dépendre de la fréquence du tick.
-- Si la partie est en `"running"` et que le délai global (`raceEndsAt`) a expiré, marquer les joueurs encore actifs comme `"dnf"` et passer la partie à `"finished"`.
+- Si la partie est en `"running"`, évaluer la fin de course (§4) : délai global expiré, ou un seul coureur restant.
 - Retourner la partie mise à jour.
+
+L'évaluation a lieu à chaque appel, pas seulement après une arrivée ou un abandon. C'est ce qui applique un abandon survenu pendant le compte à rebours dès le départ de la course (§4).
 
 Le serveur est responsable d'appeler régulièrement `updateGame()` (toutes les `TICK_MS` ms).
 
@@ -244,20 +257,31 @@ Point d'entrée utilisé par le serveur à la déconnexion d'un joueur.
 
 ## 4. Règles communes de fin de course
 
-**Course à deux joueurs :**
-- Le premier arrivé remporte immédiatement la partie.
-- Un abandon entraîne la victoire de l'autre joueur encore actif, y compris pendant le compte à rebours.
-- Dans tous les cas, `Game.status` passe à `"finished"`.
+La fin de course n'est évaluée que lorsque la partie est en `"running"`. Les mêmes règles valent pour 2, 3 ou 4 joueurs. Elles sont vérifiées dans cet ordre :
 
-**Course à trois ou quatre joueurs :**
-- Le premier arrivé devient le vainqueur.
-- Les autres joueurs continuent.
-- La partie se termine lorsqu'il ne reste plus aucun joueur actif (tous ont terminé ou abandonné), ou lorsque le délai global expire.
-
-**Délai global (toutes les courses) :**
+**1. Délai global expiré :**
 - `raceEndsAt = countdownEndsAt + RACE_TIMEOUT_MS` est fixé par `startGame`. Il ne change plus ensuite (la première arrivée ne le modifie pas).
 - À son expiration, les joueurs encore actifs sont marqués `"dnf"` et la partie passe à `"finished"`.
-- Si personne n'est arrivé avant l'expiration, `winnerId` reste à `null` : il n'y a pas de vainqueur. Cela vaut aussi pour une course à deux.
+- `winnerId` n'est pas modifié : si personne n'est arrivé avant l'expiration, il reste à `null` et il n'y a pas de vainqueur.
+
+**2. Il reste au plus un coureur actif :** la partie passe à `"finished"`.
+- **Quelqu'un est déjà arrivé** (`winnerId` défini) : le dernier coureur encore actif est marqué `"dnf"`, sans rang. À 2 joueurs, c'est ce qui termine la partie dès la première arrivée.
+- **Personne n'est arrivé** (`winnerId === null`) et il reste un seul coureur, parce que tous les autres ont abandonné : il gagne **par forfait**. `winnerId` = son `id`, il garde le statut `"active"`, et il n'a ni `rank` ni `finishedAt`.
+- **Plus aucun coureur actif :** la partie se termine sans autre changement.
+
+**Abandon pendant le compte à rebours :** le joueur est marqué `"abandoned"` tout de suite, mais la fin de course n'est évaluée qu'au passage en `"running"`. S'il ne reste alors qu'un coureur, il gagne par forfait au départ de la course.
+
+**Exemples :**
+
+| Situation | Résultat |
+|---|---|
+| 2 joueurs, A arrive | A rang 1 et vainqueur, B `dnf`, partie terminée |
+| 2 joueurs, B abandonne | A vainqueur par forfait (sans rang), partie terminée |
+| 2 joueurs, délai expiré | A et B `dnf`, `winnerId = null` |
+| 3 joueurs, A puis B arrivent | A rang 1 et vainqueur, B rang 2, C `dnf`, partie terminée |
+| 3 joueurs, A arrive puis B abandonne | A vainqueur, C `dnf`, partie terminée |
+| 3 joueurs, A et B abandonnent | C vainqueur par forfait (sans rang), partie terminée |
+| 3 joueurs, A abandonne | B et C continuent |
 
 ## 5. Convention d'implémentation
 
@@ -423,7 +447,7 @@ Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
 3. Bob, puis Chloé, envoient `joinLobby`. Les membres reçoivent `lobbyState` (`[Alice, Bob, Chloé]`).
 4. Bob envoie `startRace` et reçoit `error NOT_CREATOR`.
 5. Alice envoie `startRace`. Les trois reçoivent `lobbyState` (`"racing"`), puis des `state`.
-6. Course : Bob arrive, Alice arrive, puis le délai expire et Chloé est `dnf`. Les trois reçoivent le dernier `state`, puis `lobbyState` (`"open"`). Ils peuvent relancer une course.
+6. Course : Bob arrive (rang 1, `winnerId = Bob`), puis Alice (rang 2). Chloé est la dernière en course : la partie se termine et Chloé est `dnf`, sans rang. Les trois reçoivent le dernier `state`, puis `lobbyState` (`"open"`). Ils peuvent relancer une course.
 
 **B. Le créateur part avant la course**
 1. Le lobby d'Alice contient `[Alice, Bob]`. Alice envoie `leaveLobby` (ou ferme l'onglet).
@@ -434,8 +458,8 @@ Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
 2. Fin de course : Bob et Chloé reçoivent le dernier `state`, puis `lobbyClosed`.
 
 **D. Déconnexion dans une course à 2**
-1. Bob se déconnecte : l'engine fait gagner Alice et termine la partie.
-2. Alice reçoit le dernier `state` (`winnerId = Alice`), puis `lobbyState` (`"open"`, `[Alice]`).
+1. Bob se déconnecte : l'engine fait gagner Alice par forfait et termine la partie.
+2. Alice reçoit le dernier `state` (`winnerId = Alice`, `rank = null`), puis `lobbyState` (`"open"`, `[Alice]`).
 
 **E. Deux joueurs veulent la 4ᵉ place**
 1. Le lobby contient 3 joueurs. Dan et Eve envoient `joinLobby` au même moment.
@@ -468,4 +492,4 @@ Les deux développeurs doivent valider ensemble toute modification du contrat pa
 
 ---
 
-**Fin du contrat — Version 0.4 (brouillon)**
+**Fin du contrat — Version 0.5 (brouillon)**
