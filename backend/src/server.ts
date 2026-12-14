@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
-import { MAX_PLAYERS } from "./game/constants.js";
 import type { WebSocket } from "ws";
 import type {
 	CreateLobbyMessage,
@@ -18,6 +17,7 @@ import type {
 	Player,
 	WelcomeMessage,
 } from "../../shared/types.js";
+import { MAX_PLAYERS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
 
 const TICK_MS = 50;
@@ -228,6 +228,18 @@ const onConnection = (socket: WebSocket) => {
 			};
 
 			socket.send(JSON.stringify(lobbyStateResponse));
+
+			const lobbyList = buildLobbyList(lobbies);
+
+			const lobbyListResponse: LobbyListMessage = {
+				type: "lobbyList",
+				lobbies: lobbyList,
+			};
+
+			for (const c of clients.values()) {
+				if (c.name !== null && c.lobbyId === null)
+					c.socket.send(JSON.stringify(lobbyListResponse));
+			}
 
 			return;
 		}
