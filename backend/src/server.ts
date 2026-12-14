@@ -9,6 +9,7 @@ import type {
 	GameErrorCode,
 	HelloMessage,
 	InputMessage,
+	ListLobbiesMessage,
 	Lobby,
 	LobbyListMessage,
 	LobbyMember,
@@ -67,6 +68,16 @@ function isCreateLobbyMessage(value: unknown): value is CreateLobbyMessage {
 	if (!("type" in value)) return false;
 
 	if (value.type !== "createLobby") return false;
+
+	return true;
+}
+
+function isListLobbiesMessage(value: unknown): value is ListLobbiesMessage {
+	if (value === null || typeof value !== "object") return false;
+
+	if (!("type" in value)) return false;
+
+	if (value.type !== "listLobbies") return false;
 
 	return true;
 }
@@ -240,6 +251,24 @@ const onConnection = (socket: WebSocket) => {
 				if (c.name !== null && c.lobbyId === null)
 					c.socket.send(JSON.stringify(lobbyListResponse));
 			}
+
+			return;
+		}
+
+		if (isListLobbiesMessage(message)) {
+			if (clientConnection.name === null) {
+				sendError("NOT_IDENTIFIED");
+				return;
+			}
+
+			const lobbyList = buildLobbyList(lobbies);
+
+			const lobbyListResponse: LobbyListMessage = {
+				type: "lobbyList",
+				lobbies: lobbyList,
+			};
+
+			socket.send(JSON.stringify(lobbyListResponse));
 
 			return;
 		}
