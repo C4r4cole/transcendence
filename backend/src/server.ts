@@ -9,6 +9,7 @@ import type {
 	GameErrorCode,
 	HelloMessage,
 	InputMessage,
+	JoinLobbyMessage,
 	ListLobbiesMessage,
 	Lobby,
 	LobbyListMessage,
@@ -78,6 +79,18 @@ function isListLobbiesMessage(value: unknown): value is ListLobbiesMessage {
 	if (!("type" in value)) return false;
 
 	if (value.type !== "listLobbies") return false;
+
+	return true;
+}
+
+function isJoinLobbyMessage(value: unknown): value is JoinLobbyMessage {
+	if (value === null || typeof value !== "object") return false;
+
+	if (!("type" in value) || !("lobbyId" in value)) return false;
+
+	if (value.type !== "joinLobby") return false;
+
+	if (typeof value.lobbyId !== "string") return false;
 
 	return true;
 }
@@ -269,6 +282,46 @@ const onConnection = (socket: WebSocket) => {
 			};
 
 			socket.send(JSON.stringify(lobbyListResponse));
+
+			return;
+		}
+
+		if (isJoinLobbyMessage(message)) {
+			if (clientConnection.name === null) {
+				sendError("NOT_IDENTIFIED");
+				return;
+			}
+
+			if (clientConnection.lobbyId !== null) {
+				sendError("ALREADY_IN_LOBBY");
+				return;
+			}
+
+			const joinLobby = lobbies.get(message.lobbyId);
+
+			if (joinLobby === undefined) {
+				sendError("LOBBY_NOT_FOUND");
+				return;
+			}
+
+			if (joinLobby.status === "racing") {
+				sendError("LOBBY_RACING");
+				return;
+			}
+
+			if (joinLobby.members.length >= MAX_PLAYERS) {
+				sendError("LOBBY_FULL");
+				return;
+			}
+
+			const member: LobbyMember = {
+				id: playerId,
+				name: clientConnection.name,
+			};
+
+			joinLobby.members.push(member);
+
+			clientConnection.lobbyId = message.lobbyId;
 
 			return;
 		}
