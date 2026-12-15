@@ -21,7 +21,7 @@ await app.register(fastifyWebsocket);
 const clients = new Map<string, WebSocket>();
 
 const games = new Map<string, Game>();
-let game = engine.createGame();
+let game = engine.createGame(2, 4);
 games.set(game.id, game);
 
 function isInputMessage(value: unknown): value is InputMessage {
@@ -146,7 +146,7 @@ setInterval(() => {
 		if (g.status === "finished") {
 			games.delete(g.id);
 			lastLogged.delete(g.id);
-			game = engine.createGame();
+			game = engine.createGame(2, 4);
 			games.set(game.id, game);
 		}
 	}
