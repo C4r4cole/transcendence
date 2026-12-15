@@ -33,6 +33,8 @@ export interface Game {
 	startedAt: number | null;
 	raceEndsAt: number | null;
 	winnerId: string | null;
+	minPlayers: number;
+	maxPlayers: number;
 }
 
 // ─── Lobby (contract §6) ─────────────────────────────────────────────
