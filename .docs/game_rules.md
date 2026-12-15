@@ -1,6 +1,6 @@
 # ft_transcendence — Cahier des charges fonctionnel
 
-**Version :** 1.5  
+**Version :** 1.6  
 **Type :** Jeu de course à pied multijoueur en 2D  
 **Statut :** Règles principales définies — paramètres d'équilibrage à préciser après les premiers tests de jeu
 
@@ -61,8 +61,10 @@ Une course en ligne compte entre 2 et 4 joueurs. L'**ordre d'arrivée dans le lo
 
 ### Joueur 2 en local
 
-- A
-- D
+- Touche physique `KeyA` (A sur un clavier QWERTY, Q sur un clavier AZERTY)
+- Touche physique `KeyD` (D sur les deux claviers)
+
+Les commandes désignent des **positions sur le clavier**, pas des caractères : la même place sous la main, quelle que soit la disposition du clavier (QWERTY, AZERTY…) ou l'état de Maj et de Verr. Maj.
 
 Pour avancer, chaque joueur doit appuyer alternativement sur ses deux touches.
 
@@ -232,6 +234,7 @@ Le développement devra privilégier :
 - **Mode solo :** le meilleur temps est enregistré, et il y a un classement solo (§5.1).
 - **Fin d'une course solo (2026-12-16) :** arrivée, abandon ou temps limite. La règle du dernier coureur restant ne s'applique pas (§5.1).
 - **Multijoueur local :** les courses ne sont pas enregistrées. Le 2ᵉ joueur n'a pas de compte, donc la course ne peut pas être attribuée à deux joueurs. Et l'enregistrer pour le seul joueur connecté permettrait de gonfler ses statistiques en jouant contre soi-même (§7).
+- **Commandes du joueur 2 en local (2026-12-14) :** touches physiques `KeyA` / `KeyD`, indépendantes de la disposition du clavier (§3).
 
 ### 9.2. Paramètres de gameplay (en suspens)
 
