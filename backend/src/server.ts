@@ -10,6 +10,7 @@ import type {
 	HelloMessage,
 	InputMessage,
 	JoinLobbyMessage,
+	LeaveLobbyMessage,
 	ListLobbiesMessage,
 	Lobby,
 	LobbyListMessage,
@@ -91,6 +92,16 @@ function isJoinLobbyMessage(value: unknown): value is JoinLobbyMessage {
 	if (value.type !== "joinLobby") return false;
 
 	if (typeof value.lobbyId !== "string") return false;
+
+	return true;
+}
+
+function isLeaveLobbyMessage(value: unknown): value is LeaveLobbyMessage {
+	if (value === null || typeof value !== "object") return false;
+
+	if (!("type" in value)) return false;
+
+	if (value.type !== "leaveLobby") return false;
 
 	return true;
 }
@@ -344,6 +355,53 @@ const onConnection = (socket: WebSocket) => {
 			for (const c of clients.values()) {
 				if (c.name !== null && c.lobbyId === null)
 					c.socket.send(responseList);
+			}
+
+			return;
+		}
+
+		if (isLeaveLobbyMessage(message)) {
+			if (clientConnection.name === null) {
+				sendError("NOT_IDENTIFIED");
+				return;
+			}
+
+			if (clientConnection.lobbyId === null) {
+				sendError("NOT_IN_LOBBY");
+				return;
+			}
+
+			const lobby = lobbies.get(clientConnection.lobbyId);
+
+			if (lobby === undefined) return;
+
+			if (lobby.status === "open" && playerId !== lobby.creatorId) {
+				lobby.members = lobby.members.filter((m) => m.id !== playerId);
+				clientConnection.lobbyId = null;
+
+				const lobbyStateResponse: LobbyStateMessage = {
+					type: "lobbyState",
+					lobby: lobby,
+				};
+
+				const responseState = JSON.stringify(lobbyStateResponse);
+
+				for (const m of lobby.members) {
+					clients.get(m.id)?.socket.send(responseState);
+				}
+
+				const lobbyList = buildLobbyList(lobbies);
+
+				const lobbyListResponse: LobbyListMessage = {
+					type: "lobbyList",
+					lobbies: lobbyList,
+				};
+
+				const responseList = JSON.stringify(lobbyListResponse);
+				for (const c of clients.values()) {
+					if (c.name !== null && c.lobbyId === null)
+						c.socket.send(responseList);
+				}
 			}
 
 			return;
