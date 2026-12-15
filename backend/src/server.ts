@@ -322,6 +322,30 @@ const onConnection = (socket: WebSocket) => {
 
 			clientConnection.lobbyId = message.lobbyId;
 
+			const lobbyStateResponse: LobbyStateMessage = {
+				type: "lobbyState",
+				lobby: joinLobby,
+			};
+
+			const responseState = JSON.stringify(lobbyStateResponse);
+
+			for (const m of joinLobby.members) {
+				clients.get(m.id)?.socket.send(responseState);
+			}
+
+			const lobbyList = buildLobbyList(lobbies);
+
+			const lobbyListResponse: LobbyListMessage = {
+				type: "lobbyList",
+				lobbies: lobbyList,
+			};
+
+			const responseList = JSON.stringify(lobbyListResponse);
+			for (const c of clients.values()) {
+				if (c.name !== null && c.lobbyId === null)
+					c.socket.send(responseList);
+			}
+
 			return;
 		}
 
