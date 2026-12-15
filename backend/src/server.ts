@@ -190,7 +190,7 @@ const onConnection = (socket: WebSocket) => {
 				return;
 			}
 
-			const name = message.name.trim();
+			const name = message.name;
 
 			if (!isValidName(name)) {
 				sendError("INVALID_NAME");
@@ -214,7 +214,6 @@ const onConnection = (socket: WebSocket) => {
 			};
 			socket.send(JSON.stringify(lobbyListResponse));
 
-			console.log("Pseudo recu: ", name);
 			return;
 		}
 

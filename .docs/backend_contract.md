@@ -324,7 +324,7 @@ Le Lobby Manager lève une `LobbyError(code)`, construite sur le même modèle q
 
 ### 6.2. Pseudo
 
-- **Format :** 3 à 16 caractères, parmi les lettres, les chiffres, `_` et `-`. Les espaces au début et à la fin sont retirés avant la vérification.
+- **Format :** 3 à 16 caractères, parmi les lettres, les chiffres, `_` et `-`. Le pseudo est validé tel qu’il est saisi. Tout espace entraîne une erreur `INVALID_NAME`, y compris au début ou à la fin du pseudo.
 - La validation se fait **côté client et côté serveur** (exigence obligatoire du sujet).
 - Le pseudo est **unique parmi les joueurs connectés**. Sinon : `NAME_TAKEN`.
 - Le pseudo est libéré à la déconnexion.
