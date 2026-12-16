@@ -68,12 +68,12 @@ Modules concernés : **Jeu complet**, **Multiplayer 3+**, et une partie de **Des
 
 | Branche | Tâche | Terminé quand… |
 |---|---|---|
-| `test/game-engine` | Mettre en place un runner de tests (à choisir : `node:test` ou `vitest`) et tester l'engine : alternance, trébuchement, blocage, fin à 2, fin à 3 ou 4 avec délai, `dnf`, abandon pendant le compte à rebours, `leaveGame` en `waiting`. | Tous les cas de `backend_contract.md` §3 et §4 sont couverts. |
-| `feat/race-timeout` | Ajouter un délai global de course (constat 7) : engine, constante et mise à jour du contrat. Sa durée exacte est un paramètre de gameplay, donc on met une valeur provisoire. | Une partie ne peut plus rester bloquée indéfiniment. |
-| `feat/ranking` | Attribuer le **rang** au joueur **au moment où il franchit la ligne**. Les `dnf` et les abandons ne sont pas classés, et sont affichés dans l'ordre du lobby (`game_rules.md` §5.5). C'est une règle de jeu, donc elle va dans l'engine (avec une mise à jour du contrat) et elle doit être testée. | Le classement est calculé par l'engine, et le front ne fait que l'afficher. |
+| `test/game-engine` | Mettre en place un runner de tests (à choisir : `node:test` ou `vitest`) et tester l'engine : alternance, trébuchement, blocage, fin à 2, fin à 3 ou 4 avec délai, `dnf`, abandon pendant le compte à rebours, `leaveGame` en `waiting`, course solo (arrivée, abandon, délai), limites de joueurs invalides. | Tous les cas de `backend_contract.md` §3 et §4 sont couverts. |
+| ✅ `feat/race-timeout` | Ajouter un délai global de course (constat 7) : engine, constante et mise à jour du contrat. Sa durée exacte est un paramètre de gameplay, donc on met une valeur provisoire. | Une partie ne peut plus rester bloquée indéfiniment. |
+| ✅ `feat/ranking` | Attribuer le **rang** au joueur **au moment où il franchit la ligne**. Les `dnf` et les abandons ne sont pas classés, et sont affichés dans l'ordre du lobby (`game_rules.md` §5.5). C'est une règle de jeu, donc elle va dans l'engine (avec une mise à jour du contrat) et elle doit être testée. | Le classement est calculé par l'engine, et le front ne fait que l'afficher. |
 | `feat/game-ui` | Écran de course : piste, un couloir par joueur, mise en évidence de « moi », compte à rebours 3-2-1-GO, retour visuel du trébuchement, écran de résultats (classement, temps, abandons, dnf). | On peut jouer une course de 2 à 4 joueurs uniquement avec le visuel, sans regarder les logs. |
-| `feat/local-multiplayer` | Mode 2 joueurs sur un clavier (←→ et A/D). C'est **à concevoir d'abord** : l'engine doit-il gérer 2 joueurs sur une seule connexion, ou est-ce le serveur ? Cela modifie le contrat, donc à valider avec B. | Deux joueurs sur une même machine s'affrontent. |
-| `feat/solo-mode` | Course solo : `MIN_PLAYERS` dépend alors du mode, et le temps final est affiché. Ce n'est plus optionnel, car le solo alimente le meilleur temps et le **classement solo** (module stats). | Un joueur seul peut finir une course, et son temps est disponible pour être enregistré. |
+| `feat/local-multiplayer` | Mode 2 joueurs sur un clavier (←→ et touches physiques `KeyA` / `KeyD`, `game_rules.md` §3). **Conçu le 2026-12-15 :** la partie tourne **sur le serveur**, comme le solo (un seul chemin d'exécution). L'engine n'a rien à changer : `createGame(LOCAL_LIMITS)`. Le serveur associe **plusieurs joueurs à une connexion**, et le message `input` porte un **numéro de joueur** (slot) que le serveur cherche dans la liste de cette connexion, jamais un `playerId` fourni par le client. **Bloqué par `feat/lobby`** (refactor connexion ≠ joueur dans `server.ts`). Le protocole est à définir avec B. | Deux joueurs sur une même machine s'affrontent. |
+| 🟡 `feat/solo-mode` | Course solo. Ce n'est plus optionnel, car le solo alimente le meilleur temps et le **classement solo** (module stats). **Partie engine faite (PR, contrat v0.6) :** chaque partie a ses limites de joueurs (`createGame(playerLimits)`, `SOLO_LIMITS` / `LOCAL_LIMITS` / `ONLINE_LIMITS`), et la règle du dernier coureur restant ne s'applique qu'aux courses à plusieurs. L'engine ne connaît pas le mode de jeu, qui reste une notion du serveur. **Reste :** créer une partie solo depuis le client (serveur et protocole, après `feat/lobby`), et afficher le temps final. | Un joueur seul peut finir une course, et son temps est disponible pour être enregistré. |
 
 **Questions à se poser sur cette piste :**
 - Faut-il que l'engine reste **pur** pour le timeout (avec `now` passé en paramètre), ou le serveur doit-il s'en charger ? Relire §5 du contrat.
@@ -125,11 +125,11 @@ Pour l'accueil des nouveaux : leur faire lire `.docs/`, lancer le projet, faire 
 
 ## 5. Suivi des modules (15 points visés)
 
-| Module | Pts | Piste | État au 2026-12-04 |
+| Module | Pts | Piste | État au 2026-12-16 |
 |---|---:|---|---|
 | Framework front + back | 2 | A + B | ✅ en place (React + Fastify) |
 | WebSocket temps réel | 2 | B | 🟡 base OK, gestion des déconnexions et de plusieurs parties à faire |
-| Jeu complet | 2 | A | 🟡 engine OK, UI et résultats à faire |
+| Jeu complet | 2 | A | 🟡 engine OK (délai, classement, limites de joueurs et solo), UI et résultats à faire, solo et local à brancher côté serveur |
 | Remote players | 2 | B | 🔴 reconnexion à faire (abandon définitif, mais le joueur doit être reconnu et retrouver son lobby) |
 | Multiplayer 3+ | 2 | A + B | 🔴 engine OK, à débloquer avec le lobby |
 | Prometheus + Grafana | 2 | nouveaux | 🔴 |
