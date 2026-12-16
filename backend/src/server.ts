@@ -158,6 +158,73 @@ function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
 	return lobbiesSummaries;
 }
 
+function leaveOpenLobby(
+	lobby: Lobby,
+	playerId: string,
+	clientConnection: ClientConnection,
+) {
+	if (lobby.status === "open" && playerId !== lobby.creatorId) {
+		lobby.members = lobby.members.filter((m) => m.id !== playerId);
+		clientConnection.lobbyId = null;
+
+		const lobbyStateResponse: LobbyStateMessage = {
+			type: "lobbyState",
+			lobby: lobby,
+		};
+
+		const responseState = JSON.stringify(lobbyStateResponse);
+
+		for (const m of lobby.members) {
+			clients.get(m.id)?.socket.send(responseState);
+		}
+
+		const lobbyList = buildLobbyList(lobbies);
+
+		const lobbyListResponse: LobbyListMessage = {
+			type: "lobbyList",
+			lobbies: lobbyList,
+		};
+
+		const responseList = JSON.stringify(lobbyListResponse);
+		for (const c of clients.values()) {
+			if (c.name !== null && c.lobbyId === null)
+				c.socket.send(responseList);
+		}
+	}
+
+	if (lobby.status === "open" && playerId === lobby.creatorId) {
+		const lobbyCloseResponse: LobbyClosedMessage = {
+			type: "lobbyClosed",
+			lobbyId: lobby.id,
+			reason: "creatorLeft",
+		};
+
+		const response = JSON.stringify(lobbyCloseResponse);
+
+		for (const m of lobby.members) {
+			const client = clients.get(m.id);
+			if (client !== undefined) {
+				client.lobbyId = null;
+				if (m.id !== playerId) client.socket.send(response);
+			}
+		}
+		lobbies.delete(lobby.id);
+
+		const lobbyList = buildLobbyList(lobbies);
+
+		const lobbyListResponse: LobbyListMessage = {
+			type: "lobbyList",
+			lobbies: lobbyList,
+		};
+
+		const responseList = JSON.stringify(lobbyListResponse);
+		for (const c of clients.values()) {
+			if (c.name !== null && c.lobbyId === null)
+				c.socket.send(responseList);
+		}
+	}
+}
+
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 	const myGame = game;
@@ -376,66 +443,8 @@ const onConnection = (socket: WebSocket) => {
 
 			if (lobby === undefined) return;
 
-			if (lobby.status === "open" && playerId !== lobby.creatorId) {
-				lobby.members = lobby.members.filter((m) => m.id !== playerId);
-				clientConnection.lobbyId = null;
-
-				const lobbyStateResponse: LobbyStateMessage = {
-					type: "lobbyState",
-					lobby: lobby,
-				};
-
-				const responseState = JSON.stringify(lobbyStateResponse);
-
-				for (const m of lobby.members) {
-					clients.get(m.id)?.socket.send(responseState);
-				}
-
-				const lobbyList = buildLobbyList(lobbies);
-
-				const lobbyListResponse: LobbyListMessage = {
-					type: "lobbyList",
-					lobbies: lobbyList,
-				};
-
-				const responseList = JSON.stringify(lobbyListResponse);
-				for (const c of clients.values()) {
-					if (c.name !== null && c.lobbyId === null)
-						c.socket.send(responseList);
-				}
-			}
-
-			if (lobby.status === "open" && playerId === lobby.creatorId) {
-				const lobbyCloseResponse: LobbyClosedMessage = {
-					type: "lobbyClosed",
-					lobbyId: lobby.id,
-					reason: "creatorLeft",
-				};
-
-				const response = JSON.stringify(lobbyCloseResponse);
-
-				for (const m of lobby.members) {
-					const client = clients.get(m.id);
-					if (client !== undefined) {
-						client.lobbyId = null;
-						if (m.id !== playerId) client.socket.send(response);
-					}
-				}
-				lobbies.delete(lobby.id);
-
-				const lobbyList = buildLobbyList(lobbies);
-
-				const lobbyListResponse: LobbyListMessage = {
-					type: "lobbyList",
-					lobbies: lobbyList,
-				};
-
-				const responseList = JSON.stringify(lobbyListResponse);
-				for (const c of clients.values()) {
-					if (c.name !== null && c.lobbyId === null)
-						c.socket.send(responseList);
-				}
-			}
+			if (lobby.status === "open")
+				leaveOpenLobby(lobby, playerId, clientConnection);
 
 			return;
 		}
@@ -461,6 +470,12 @@ const onConnection = (socket: WebSocket) => {
 	});
 	socket.on("close", () => {
 		clients.delete(playerId);
+
+		for (const l of lobbies.values()) {
+			if (clientConnection.lobbyId !== null && clientConnection.lobbyId === l.id && l.status === "open")
+				leaveOpenLobby(l, playerId, clientConnection);
+		}
+
 		tryEngine(
 			myGame.id,
 			() => {
