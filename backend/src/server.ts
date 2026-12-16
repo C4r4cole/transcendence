@@ -13,6 +13,7 @@ import type {
 	LeaveLobbyMessage,
 	ListLobbiesMessage,
 	Lobby,
+	LobbyClosedMessage,
 	LobbyListMessage,
 	LobbyMember,
 	LobbyStateMessage,
@@ -389,6 +390,38 @@ const onConnection = (socket: WebSocket) => {
 				for (const m of lobby.members) {
 					clients.get(m.id)?.socket.send(responseState);
 				}
+
+				const lobbyList = buildLobbyList(lobbies);
+
+				const lobbyListResponse: LobbyListMessage = {
+					type: "lobbyList",
+					lobbies: lobbyList,
+				};
+
+				const responseList = JSON.stringify(lobbyListResponse);
+				for (const c of clients.values()) {
+					if (c.name !== null && c.lobbyId === null)
+						c.socket.send(responseList);
+				}
+			}
+
+			if (lobby.status === "open" && playerId === lobby.creatorId) {
+				const lobbyCloseResponse: LobbyClosedMessage = {
+					type: "lobbyClosed",
+					lobbyId: lobby.id,
+					reason: "creatorLeft",
+				};
+
+				const response = JSON.stringify(lobbyCloseResponse);
+
+				for (const m of lobby.members) {
+					const client = clients.get(m.id);
+					if (client !== undefined) {
+						client.lobbyId = null;
+						if (m.id !== playerId) client.socket.send(response);
+					}
+				}
+				lobbies.delete(lobby.id);
 
 				const lobbyList = buildLobbyList(lobbies);
 
