@@ -254,18 +254,6 @@ const onConnection = (socket: WebSocket) => {
 		socket.send(JSON.stringify(response));
 	};
 
-	// tryEngine(
-	// 	myGame.id,
-	// 	() => {
-	// 		engine.addPlayer(myGame, playerId);
-	// 		if (myGame.players.length >= 2) {
-	// 			engine.startGame(myGame, performance.now());
-	// 		}
-	// 	},
-	// 	sendError,
-	// );
-	// broadcast(myGame);
-
 	socket.on("message", (raw) => {
 		let message: unknown;
 		try {
