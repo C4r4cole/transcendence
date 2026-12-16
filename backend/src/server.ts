@@ -1,16 +1,15 @@
-import Fastify from "fastify";
+import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
-import type { WebSocket, RawData } from "ws";
+import Fastify from "fastify";
+import type { WebSocket } from "ws";
 import type {
-	Key,
-	GameStatus,
-	GameErrorCode,
 	Game,
-	Player,
+	GameErrorCode,
 	InputMessage,
+	Player,
 } from "../../shared/types.js";
+import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
-import { randomUUID } from "crypto";
 
 const TICK_MS = 50;
 
@@ -21,7 +20,7 @@ await app.register(fastifyWebsocket);
 const clients = new Map<string, WebSocket>();
 
 const games = new Map<string, Game>();
-let game = engine.createGame(2, 4);
+let game = engine.createGame(ONLINE_LIMITS);
 games.set(game.id, game);
 
 function isInputMessage(value: unknown): value is InputMessage {
@@ -146,7 +145,7 @@ setInterval(() => {
 		if (g.status === "finished") {
 			games.delete(g.id);
 			lastLogged.delete(g.id);
-			game = engine.createGame(2, 4);
+			game = engine.createGame(ONLINE_LIMITS);
 			games.set(game.id, game);
 		}
 	}
@@ -186,8 +185,7 @@ function logState(game: Game): void {
 		`[game ${shortId(game.id)}] ${game.status}` +
 		` (${game.players.length} players)`;
 	if (game.players.length > 0)
-		line +=
-			": " + game.players.map((p) => describePlayer(game, p)).join(", ");
+		line += `: ${game.players.map((p) => describePlayer(game, p)).join(", ")}`;
 	const ranked = game.players
 		.filter((p) => p.rank !== null)
 		.sort((a, b) => (a.rank as number) - (b.rank as number));
