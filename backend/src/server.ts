@@ -22,7 +22,7 @@ import type {
 	StartRaceMessage,
 	WelcomeMessage,
 } from "../../shared/types.js";
-import { MAX_PLAYERS, MIN_PLAYERS } from "./game/constants.js";
+import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
 
 const TICK_MS = 50;
@@ -41,7 +41,7 @@ const clients = new Map<string, ClientConnection>();
 const lobbies = new Map<string, Lobby>();
 
 const games = new Map<string, Game>();
-let game = engine.createGame();
+let game = engine.createGame(ONLINE_LIMITS);
 games.set(game.id, game);
 
 function isInputMessage(value: unknown): value is InputMessage {
@@ -159,7 +159,7 @@ function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
 			id: l.id,
 			creatorName: creatorName,
 			playerCount: l.members.length,
-			maxPlayers: MAX_PLAYERS,
+			maxPlayers: ONLINE_LIMITS.max,
 			status: l.status,
 		};
 
@@ -386,7 +386,7 @@ const onConnection = (socket: WebSocket) => {
 				return;
 			}
 
-			if (joinLobby.members.length >= MAX_PLAYERS) {
+			if (joinLobby.members.length >= ONLINE_LIMITS.max) {
 				sendError("LOBBY_FULL");
 				return;
 			}
@@ -476,12 +476,12 @@ const onConnection = (socket: WebSocket) => {
 				return;
 			}
 
-			if (lobby.members.length < MIN_PLAYERS) {
+			if (lobby.members.length < ONLINE_LIMITS.min) {
 				sendError("NOT_ENOUGH_PLAYERS");
 				return;
 			}
 
-			const game = engine.createGame();
+			const game = engine.createGame(ONLINE_LIMITS);
 
 			tryEngine(
 				game.id,
@@ -597,7 +597,7 @@ setInterval(() => {
 		if (g.status === "finished") {
 			games.delete(g.id);
 			lastLogged.delete(g.id);
-			game = engine.createGame();
+			game = engine.createGame(ONLINE_LIMITS);
 			games.set(game.id, game);
 		}
 	}
@@ -629,7 +629,7 @@ function logState(game: Game): void {
 	const signature =
 		game.status +
 		"|" +
-		game.players.map((p) => `${p.id}:${p.status}`).join(",");
+		game.players.map((p) => `${p.id}:${p.status}:${p.rank}`).join(",");
 	if (lastLogged.get(game.id) === signature) return;
 	lastLogged.set(game.id, signature);
 
@@ -639,5 +639,12 @@ function logState(game: Game): void {
 	if (game.players.length > 0)
 		line += `: ${game.players.map((p) => describePlayer(game, p)).join(", ")}`;
 	if (game.winnerId !== null) line += ` | winner ${shortId(game.winnerId)}`;
+	const ranked = game.players
+		.filter((p) => p.rank !== null)
+		.sort((a, b) => (a.rank as number) - (b.rank as number));
+	if (ranked.length > 0)
+		line +=
+			" | ranking " +
+			ranked.map((p) => `${p.rank}. ${shortId(p.id)}`).join(", ");
 	console.log(line);
 }

@@ -4,13 +4,12 @@ import type {
 	GameErrorCode,
 	Key,
 	Player,
+	PlayerLimits,
 } from "../../../shared/types.js";
 import {
 	BLOCK_MS,
 	COUNTDOWN_MS,
 	FINISH_DISTANCE,
-	MAX_PLAYERS,
-	MIN_PLAYERS,
 	RACE_TIMEOUT_MS,
 } from "./constants.js";
 
@@ -24,7 +23,16 @@ export class GameError extends Error {
 	}
 }
 
-export function createGame(): Game {
+export function createGame(playerLimits: PlayerLimits): Game {
+	const { min, max } = playerLimits;
+	if (
+		!Number.isInteger(min) ||
+		!Number.isInteger(max) ||
+		min < 1 ||
+		min > max
+	)
+		throw new RangeError(`invalid player limits: min=${min}, max=${max}`);
+
 	return {
 		id: randomUUID(),
 		players: [],
@@ -34,6 +42,7 @@ export function createGame(): Game {
 		startedAt: null,
 		winnerId: null,
 		raceEndsAt: null,
+		playerLimits: { min, max },
 	};
 }
 
@@ -42,7 +51,8 @@ export function addPlayer(game: Game, playerId: string): Player {
 	if (existing) return existing;
 
 	if (game.status !== "waiting") throw new GameError("GAME_NOT_WAITING");
-	if (game.players.length >= MAX_PLAYERS) throw new GameError("GAME_FULL");
+	if (game.players.length >= game.playerLimits.max)
+		throw new GameError("GAME_FULL");
 
 	const player: Player = {
 		id: playerId,
@@ -51,6 +61,7 @@ export function addPlayer(game: Game, playerId: string): Player {
 		blockedUntil: 0,
 		status: "active",
 		finishedAt: null,
+		rank: null,
 	};
 	game.players.push(player);
 	return player;
@@ -58,7 +69,7 @@ export function addPlayer(game: Game, playerId: string): Player {
 
 export function startGame(game: Game, now: number): Game {
 	if (game.status !== "waiting") throw new GameError("GAME_NOT_WAITING");
-	if (game.players.length < MIN_PLAYERS)
+	if (game.players.length < game.playerLimits.min)
 		throw new GameError("NOT_ENOUGH_PLAYERS");
 
 	game.status = "countdown";
@@ -95,7 +106,7 @@ export function handleInput(
 
 	if (player.position >= game.finishDistance) {
 		finishPlayer(game, player, now);
-		checkRaceEnd(game);
+		checkRaceEnd(game, now);
 	}
 	return player;
 }
@@ -116,7 +127,7 @@ export function abandonPlayer(
 	advance(game, now);
 	if (game.status !== "finished" && player.status === "active") {
 		player.status = "abandoned";
-		checkRaceEnd(game);
+		checkRaceEnd(game, now);
 	}
 	return player;
 }
@@ -142,38 +153,47 @@ function advance(game: Game, now: number): void {
 		game.startedAt = game.countdownEndsAt;
 	}
 
-	if (
-		game.status === "running" &&
-		game.raceEndsAt !== null &&
-		now >= game.raceEndsAt
-	) {
+	checkRaceEnd(game, now);
+}
+
+function finishPlayer(game: Game, player: Player, now: number): void {
+	player.finishedAt = now;
+	player.status = "finished";
+	player.rank = getNextRank(game);
+	if (player.rank === 1) game.winnerId = player.id;
+}
+
+function getNextRank(game: Game): number {
+	let maxRank = 0;
+
+	for (const p of game.players) {
+		if (p.rank !== null && p.rank > maxRank) maxRank = p.rank;
+	}
+	return maxRank + 1;
+}
+
+function checkRaceEnd(game: Game, now: number): void {
+	if (game.status !== "running") return;
+
+	// if timeout is passed
+	if (game.raceEndsAt !== null && now >= game.raceEndsAt) {
 		for (const p of game.players) {
 			if (p.status === "active") p.status = "dnf";
 		}
 		game.status = "finished";
 	}
-}
 
-function finishPlayer(game: Game, player: Player, now: number): void {
-	player.status = "finished";
-	player.finishedAt = now;
-
-	if (game.winnerId === null) {
-		game.winnerId = player.id;
-	}
-}
-
-function checkRaceEnd(game: Game): void {
-	const active = game.players.filter((p) => p.status === "active");
-
-	if (game.players.length === 2) {
-		if (game.winnerId === null && active.length === 1)
-			game.winnerId = active[0].id;
+	const actives = game.players.filter((p) => p.status === "active");
+	if (
+		actives.length === 0 ||
+		(game.players.length > 1 && actives.length === 1)
+	) {
 		game.status = "finished";
-		return;
+		if (actives.length === 1) {
+			if (game.winnerId === null) game.winnerId = actives[0].id;
+			actives[0].status = "dnf";
+		}
 	}
-
-	if (active.length === 0) game.status = "finished";
 }
 
 function findPlayer(game: Game, playerId: string): Player | undefined {

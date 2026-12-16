@@ -1,7 +1,7 @@
 # ft_transcendence — Backend Contract
 
-**Version :** 0.4 (brouillon, `feat/race-timeout`)  
-**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course** : elle reste **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) sont alignés sur le code. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
+**Version :** 0.6 (brouillon, `feat/solo-mode`)  
+**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course**. La v0.5 ajoute le **classement** (`Player.rank`), la **victoire par forfait** et la **fin de course quand il ne reste qu'un coureur**. La v0.6 remplace `MIN_PLAYERS` / `MAX_PLAYERS` par des **limites de joueurs propres à chaque partie** (`createGame(playerLimits)`), ce qui permet le **mode solo** côté engine. Les v0.4 à v0.6 restent **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) décrivent le comportement attendu de `feat/solo-mode`. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
 **Périmètre :** Communication entre le serveur WebSocket, le Lobby Manager et le Game Engine, et protocole JSON entre les navigateurs et le serveur.
 
 ## 1. Architecture
@@ -64,6 +64,12 @@ export interface Player {
     blockedUntil: number;
     status: PlayerStatus;
     finishedAt: number | null;
+    rank: number | null;      // 1 = premier arrivé, null = non classé
+}
+
+export interface PlayerLimits {
+    min: number;              // joueurs minimum pour démarrer
+    max: number;              // joueurs maximum dans la partie
 }
 
 export interface Game {
@@ -73,8 +79,9 @@ export interface Game {
     finishDistance: number;
     countdownEndsAt: number | null;
     startedAt: number | null;
-    winnerId: string | null;
     raceEndsAt: number | null;
+    winnerId: string | null;  // null = pas (encore) de vainqueur
+    playerLimits: PlayerLimits; // limites de joueurs de la partie (§3.1)
 }
 ```
 
@@ -82,7 +89,12 @@ Les instants temporels sont exprimés en millisecondes. Ils sont fournis par l'a
 
 Le moteur ne lit jamais l'horloge lui-même, ce qui le rend déterministe et testable.
 
-`dnf` signifie *Did Not Finish* : le joueur n'a pas terminé dans le délai imparti.
+`dnf` signifie *Did Not Finish* : le joueur était encore en course quand la partie s'est terminée (délai expiré, ou fin de course décrite au §4).
+
+**Classement et vainqueur** sont deux notions distinctes (`game_rules.md` §5.5) :
+- `rank` mesure la **performance** : il n'est attribué qu'aux joueurs qui franchissent la ligne, dans l'ordre de franchissement. Un joueur classé a toujours un `finishedAt`.
+- `winnerId` donne le **résultat** du match. C'est le joueur de rang 1, sauf en cas de **victoire par forfait** (§4) : le vainqueur n'a alors ni rang ni `finishedAt`.
+- Invariant : si un joueur a `rank === 1`, alors `winnerId` vaut son `id`.
 
 ### 2.1. Erreurs
 
@@ -97,11 +109,11 @@ export class GameError extends Error {
 | Code | Cause |
 |---|---|
 | `GAME_NOT_WAITING` | Ajout d'un joueur ou démarrage alors que la partie n'est plus en attente |
-| `GAME_FULL` | Ajout d'un joueur alors que `MAX_PLAYERS` est atteint |
-| `NOT_ENOUGH_PLAYERS` | Démarrage avec moins de `MIN_PLAYERS` joueurs |
+| `GAME_FULL` | Ajout d'un joueur alors que `game.playerLimits.max` est atteint |
+| `NOT_ENOUGH_PLAYERS` | Démarrage avec moins de `game.playerLimits.min` joueurs |
 | `UNKNOWN_PLAYER` | `playerId` absent de la partie |
 
-Toute autre exception est un bug du moteur.
+Toute autre exception est un bug : du moteur, ou de son appelant quand celui-ci passe des paramètres invalides (par exemple des limites de joueurs incohérentes à `createGame`, §3.1). Ce n'est pas un refus de jeu : elle n'est pas envoyée au client sous forme de code.
 
 ### 2.2. Constantes
 
@@ -112,9 +124,15 @@ Fichier : `backend/src/game/constants.ts` (valeurs provisoires, à équilibrer).
 | `FINISH_DISTANCE` | `100` | Distance à parcourir |
 | `COUNTDOWN_MS` | `3000` | Durée du compte à rebours |
 | `BLOCK_MS` | `500` | Durée du blocage après trébuchement |
-| `MIN_PLAYERS` | `2` | Joueurs minimum pour démarrer |
-| `MAX_PLAYERS` | `4` | Joueurs maximum par partie |
 | `RACE_TIMEOUT_MS` | `60000` | Durée maximale d'une course, comptée depuis la fin du compte à rebours |
+
+Les limites de joueurs dépendent du type de partie (`game_rules.md` §2). Elles sont définies dans le même fichier, et l'appelant choisit celle qu'il passe à `createGame` (§3.1) :
+
+| Constante | Valeur (`PlayerLimits`) | Type de partie |
+|---|---|---|
+| `SOLO_LIMITS` | `{ min: 1, max: 1 }` | Solo |
+| `LOCAL_LIMITS` | `{ min: 2, max: 2 }` | Multijoueur local |
+| `ONLINE_LIMITS` | `{ min: 2, max: 4 }` | Multijoueur en ligne |
 
 ## 3. Fonctions du Game Engine
 
@@ -124,15 +142,21 @@ Les fonctions suivantes sont exportées depuis `backend/src/game/engine.ts`.
 
 **Signature :**
 ```typescript
-createGame(): Game
+createGame(playerLimits: PlayerLimits): Game
 ```
 
+**Paramètre :** les limites de joueurs de la partie. L'appelant passe l'une des constantes du §2.2, selon le type de partie, par exemple `createGame(ONLINE_LIMITS)`.
+
+L'engine ne connaît pas le type de partie : il n'applique que ces limites. Savoir si une partie est solo, locale ou en ligne (par exemple pour décider de l'enregistrer) reste du ressort du serveur.
+
 **Comportement :**
+- Vérifier que les limites sont cohérentes : deux entiers, avec `1 <= min <= max`. Sinon, lever une `RangeError` : c'est une erreur de programmation de l'appelant (§2.1), et non une `GameError`.
 - Créer une partie avec un identifiant unique (`randomUUID()`).
 - Initialiser un tableau `players` vide.
 - Initialiser `status` à `"waiting"`.
 - Initialiser `finishDistance` à `FINISH_DISTANCE`.
 - Initialiser les propriétés temporelles et `winnerId` à `null`.
+- Enregistrer une **copie** des limites dans `playerLimits`. Une copie, et non l'objet reçu, pour qu'une modification de la partie ne puisse pas modifier la constante partagée par toutes les parties.
 - Retourner la partie créée.
 
 ### 3.2. addPlayer
@@ -145,13 +169,14 @@ addPlayer(game: Game, playerId: string): Player
 **Comportement :**
 - Si le joueur est déjà dans la partie, le retourner tel quel (appel idempotent).
 - Vérifier que la partie est en attente, sinon `GAME_NOT_WAITING`.
-- Vérifier qu'elle contient moins de `MAX_PLAYERS` joueurs, sinon `GAME_FULL`.
+- Vérifier qu'elle contient moins de `game.playerLimits.max` joueurs, sinon `GAME_FULL`.
 - Créer un joueur avec :
   - `position = 0`
   - `lastKey = null`
   - `blockedUntil = 0`
   - `status = "active"`
   - `finishedAt = null`
+  - `rank = null`
 - Ajouter le joueur à `game.players`.
 - Retourner le joueur créé.
 
@@ -164,15 +189,13 @@ startGame(game: Game, now: number): Game
 
 **Comportement :**
 - Vérifier que la partie est en attente, sinon `GAME_NOT_WAITING`.
-- Vérifier qu'au moins `MIN_PLAYERS` joueurs sont présents, sinon `NOT_ENOUGH_PLAYERS`.
+- Vérifier qu'au moins `game.playerLimits.min` joueurs sont présents, sinon `NOT_ENOUGH_PLAYERS`.
 - Passer `status` à `"countdown"`.
 - Définir `countdownEndsAt = now + COUNTDOWN_MS`.
 - Définir `raceEndsAt = countdownEndsAt + RACE_TIMEOUT_MS` (délai global, voir §4).
 - Retourner la partie mise à jour.
 
 Le délai part de la fin du compte à rebours : la course dure donc réellement `RACE_TIMEOUT_MS`, compte à rebours **non inclus**.
-
-Le mode solo sera pris en charge ultérieurement.
 
 ### 3.4. handleInput
 
@@ -192,7 +215,11 @@ handleInput(
 - Ignorer la commande si la course n'est pas en cours, si le joueur n'est plus actif, ou s'il est bloqué (`now < blockedUntil`).
 - Si la touche est différente de `lastKey` (ou si `lastKey` vaut `null`), alors l'alternance est correcte : `position` augmente de 1 et `lastKey` prend la valeur de la touche.
 - Si la touche est identique à `lastKey`, le joueur trébuche : `blockedUntil = now + BLOCK_MS`, et **`lastKey` repasse à `null`**.
-- Si le joueur atteint `finishDistance`, marquer son statut `"finished"` et enregistrer `finishedAt = now`, puis évaluer la fin de course (§4).
+- Si le joueur atteint `finishDistance` :
+  - marquer son statut `"finished"` et enregistrer `finishedAt = now` ;
+  - lui attribuer le rang suivant (plus grand rang déjà attribué + 1) ;
+  - s'il est rang 1, définir `winnerId` = son `id` ;
+  - puis évaluer la fin de course (§4).
 - Retourner le joueur actualisé.
 
 **Règles retenues :**
@@ -208,8 +235,10 @@ updateGame(game: Game, now: number): Game
 
 **Comportement :**
 - Si la partie est en `"countdown"` et que `now >= countdownEndsAt`, la passer à `"running"`, avec `startedAt = countdownEndsAt`. On prend l'instant théorique du départ et non `now`, pour ne pas dépendre de la fréquence du tick.
-- Si la partie est en `"running"` et que le délai global (`raceEndsAt`) a expiré, marquer les joueurs encore actifs comme `"dnf"` et passer la partie à `"finished"`.
+- Si la partie est en `"running"`, évaluer la fin de course (§4) : délai global expiré, ou un seul coureur restant.
 - Retourner la partie mise à jour.
+
+L'évaluation a lieu à chaque appel, pas seulement après une arrivée ou un abandon. C'est ce qui applique un abandon survenu pendant le compte à rebours dès le départ de la course (§4).
 
 Le serveur est responsable d'appeler régulièrement `updateGame()` (toutes les `TICK_MS` ms).
 
@@ -244,20 +273,37 @@ Point d'entrée utilisé par le serveur à la déconnexion d'un joueur.
 
 ## 4. Règles communes de fin de course
 
-**Course à deux joueurs :**
-- Le premier arrivé remporte immédiatement la partie.
-- Un abandon entraîne la victoire de l'autre joueur encore actif, y compris pendant le compte à rebours.
-- Dans tous les cas, `Game.status` passe à `"finished"`.
+La fin de course n'est évaluée que lorsque la partie est en `"running"`. Les mêmes règles valent quel que soit le nombre de joueurs, sauf la règle 2, qui ne concerne que les courses **à plusieurs** (`game.players.length > 1`). Elles sont vérifiées dans cet ordre :
 
-**Course à trois ou quatre joueurs :**
-- Le premier arrivé devient le vainqueur.
-- Les autres joueurs continuent.
-- La partie se termine lorsqu'il ne reste plus aucun joueur actif (tous ont terminé ou abandonné), ou lorsque le délai global expire.
-
-**Délai global (toutes les courses) :**
+**1. Délai global expiré :**
 - `raceEndsAt = countdownEndsAt + RACE_TIMEOUT_MS` est fixé par `startGame`. Il ne change plus ensuite (la première arrivée ne le modifie pas).
 - À son expiration, les joueurs encore actifs sont marqués `"dnf"` et la partie passe à `"finished"`.
-- Si personne n'est arrivé avant l'expiration, `winnerId` reste à `null` : il n'y a pas de vainqueur. Cela vaut aussi pour une course à deux.
+- `winnerId` n'est pas modifié : si personne n'est arrivé avant l'expiration, il reste à `null` et il n'y a pas de vainqueur.
+
+**2. Course à plusieurs, il ne reste qu'un coureur actif :** la partie passe à `"finished"`.
+- **Quelqu'un est déjà arrivé** (`winnerId` défini) : le dernier coureur encore actif est marqué `"dnf"`, sans rang. À 2 joueurs, c'est ce qui termine la partie dès la première arrivée.
+- **Personne n'est arrivé** (`winnerId === null`) et il reste un seul coureur, parce que tous les autres ont abandonné : il gagne **par forfait**. `winnerId` = son `id`, il garde le statut `"active"`, et il n'a ni `rank` ni `finishedAt`.
+
+**3. Plus aucun coureur actif** (tous sont arrivés ou ont abandonné) : la partie passe à `"finished"`, sans autre changement.
+
+**Course solo :** la règle 2 ne s'applique pas, puisque le joueur n'a pas d'adversaire. Il court jusqu'à ce qu'il franchisse la ligne, abandonne, ou que le délai expire. S'il franchit la ligne, il obtient `rank = 1` et devient `winnerId`, comme le premier arrivé d'une course à plusieurs (l'invariant du §2 est conservé).
+
+**Abandon pendant le compte à rebours :** le joueur est marqué `"abandoned"` tout de suite, mais la fin de course n'est évaluée qu'au passage en `"running"`. S'il ne reste alors qu'un coureur, il gagne par forfait au départ de la course.
+
+**Exemples :**
+
+| Situation | Résultat |
+|---|---|
+| 2 joueurs, A arrive | A rang 1 et vainqueur, B `dnf`, partie terminée |
+| 2 joueurs, B abandonne | A vainqueur par forfait (sans rang), partie terminée |
+| 2 joueurs, délai expiré | A et B `dnf`, `winnerId = null` |
+| 3 joueurs, A puis B arrivent | A rang 1 et vainqueur, B rang 2, C `dnf`, partie terminée |
+| 3 joueurs, A arrive puis B abandonne | A vainqueur, C `dnf`, partie terminée |
+| 3 joueurs, A et B abandonnent | C vainqueur par forfait (sans rang), partie terminée |
+| 3 joueurs, A abandonne | B et C continuent |
+| Solo, A arrive | A rang 1 et vainqueur, partie terminée |
+| Solo, A abandonne | A `"abandoned"`, `winnerId = null`, partie terminée |
+| Solo, délai expiré | A `dnf`, `winnerId = null` |
 
 ## 5. Convention d'implémentation
 
@@ -300,7 +346,7 @@ export interface LobbySummary {
     id: string;
     creatorName: string;
     playerCount: number;
-    maxPlayers: number;       // MAX_PLAYERS
+    maxPlayers: number;       // ONLINE_LIMITS.max
     status: LobbyStatus;
 }
 
@@ -335,14 +381,14 @@ Le Lobby Manager lève une `LobbyError(code)`, construite sur le même modèle q
 | Action | Conditions | Effet |
 |---|---|---|
 | Créer | Être identifié et ne pas déjà être dans un lobby | Nouveau lobby `"open"`. Le créateur en est le premier membre. |
-| Rejoindre | Être identifié, ne pas être dans un lobby. Le lobby doit exister, être `"open"` et avoir moins de `MAX_PLAYERS` membres. | Le joueur est ajouté **à la fin** de `members`. |
+| Rejoindre | Être identifié, ne pas être dans un lobby. Le lobby doit exister, être `"open"` et avoir moins de 4 membres (limite en ligne, §3.1). | Le joueur est ajouté **à la fin** de `members`. |
 | Quitter (lobby `"open"`) | Être dans un lobby | Un membre est retiré de `members`. Si c'est **le créateur**, le lobby est **détruit**. |
 | Quitter (lobby `"racing"`) | Être dans un lobby | Appel de `leaveGame`, donc **abandon définitif**, puis le joueur est retiré de `members`. Si c'est le créateur, la course **continue**, et le lobby est détruit **à la fin de la course**. |
-| Lancer | Être **le créateur**, lobby `"open"`, au moins `MIN_PLAYERS` membres | `createGame`, puis `addPlayer` pour chaque membre **dans l'ordre de `members`**, puis `startGame`. Le lobby passe en `"racing"` avec `gameId` renseigné. |
+| Lancer | Être **le créateur**, lobby `"open"`, au moins 2 membres (limite en ligne, §3.1) | `createGame(ONLINE_LIMITS)`, puis `addPlayer` pour chaque membre **dans l'ordre de `members`**, puis `startGame`. Le lobby passe en `"racing"` avec `gameId` renseigné. |
 | Fin de course | La `Game` passe à `"finished"` (détecté dans le tick) | Si le créateur est toujours membre, le lobby repasse en `"open"` avec `gameId = null`. Sinon, il est détruit. |
 | Déconnexion | — | Même effet que « Quitter », puis le joueur est oublié et son pseudo est libéré. |
 
-Comme les joueurs sont ajoutés dans l'ordre de `members`, **l'ordre de `game.players` est l'ordre du lobby**. C'est cet ordre qui départage les égalités au classement (`game_rules.md` §5.5).
+Comme les joueurs sont ajoutés dans l'ordre de `members`, **l'ordre de `game.players` est l'ordre du lobby**. C'est dans cet ordre que sont affichés les joueurs non classés (`game_rules.md` §5.5).
 
 Un joueur est dans **au plus un lobby** à la fois.
 
@@ -423,19 +469,19 @@ Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
 3. Bob, puis Chloé, envoient `joinLobby`. Les membres reçoivent `lobbyState` (`[Alice, Bob, Chloé]`).
 4. Bob envoie `startRace` et reçoit `error NOT_CREATOR`.
 5. Alice envoie `startRace`. Les trois reçoivent `lobbyState` (`"racing"`), puis des `state`.
-6. Course : Bob arrive, Alice arrive, puis le délai expire et Chloé est `dnf`. Les trois reçoivent le dernier `state`, puis `lobbyState` (`"open"`). Ils peuvent relancer une course.
+6. Course : Bob arrive (rang 1, `winnerId = Bob`), puis Alice (rang 2). Chloé est la dernière en course : la partie se termine et Chloé est `dnf`, sans rang. Les trois reçoivent le dernier `state`, puis `lobbyState` (`"open"`). Ils peuvent relancer une course.
 
 **B. Le créateur part avant la course**
 1. Le lobby d'Alice contient `[Alice, Bob]`. Alice envoie `leaveLobby` (ou ferme l'onglet).
 2. Bob reçoit `lobbyClosed` (`"creatorLeft"`) puis `lobbyList`.
 
 **C. Le créateur part pendant la course à 3**
-1. Alice se déconnecte en pleine course : elle est `abandoned` (classée dernière) et retirée de `members`. Bob et Chloé reçoivent `lobbyState`, et la course continue.
+1. Alice se déconnecte en pleine course : elle est `abandoned` (non classée) et retirée de `members`. Bob et Chloé reçoivent `lobbyState`, et la course continue.
 2. Fin de course : Bob et Chloé reçoivent le dernier `state`, puis `lobbyClosed`.
 
 **D. Déconnexion dans une course à 2**
-1. Bob se déconnecte : l'engine fait gagner Alice et termine la partie.
-2. Alice reçoit le dernier `state` (`winnerId = Alice`), puis `lobbyState` (`"open"`, `[Alice]`).
+1. Bob se déconnecte : l'engine fait gagner Alice par forfait et termine la partie.
+2. Alice reçoit le dernier `state` (`winnerId = Alice`, `rank = null`), puis `lobbyState` (`"open"`, `[Alice]`).
 
 **E. Deux joueurs veulent la 4ᵉ place**
 1. Le lobby contient 3 joueurs. Dan et Eve envoient `joinLobby` au même moment.
@@ -446,8 +492,8 @@ Ces scénarios servent à vérifier le contrat, et plus tard de base aux tests.
 Les éléments suivants seront développés ultérieurement :
 
 - **Reconnexion** (`feat/reconnection`) : identifier un joueur au-delà de sa connexion, par exemple avec un token, pour qu'il retrouve son lobby et voie les résultats. Il faudra étendre `hello` et `welcome`.
-- Mode solo.
-- Mode deux joueurs sur un même clavier.
+- Mode solo côté serveur et protocole : créer une partie solo depuis le client. L'engine le gère déjà (§3.1, §4).
+- Mode deux joueurs sur un même clavier : une connexion pilote deux joueurs. L'engine le gère déjà avec `createGame(LOCAL_LIMITS)`, mais le serveur et le protocole restent à définir.
 - Gestion des comptes utilisateurs (le compte remplacera le pseudo).
 - Système d'amis.
 - PostgreSQL et Prisma.
@@ -468,4 +514,4 @@ Les deux développeurs doivent valider ensemble toute modification du contrat pa
 
 ---
 
-**Fin du contrat — Version 0.4 (brouillon)**
+**Fin du contrat — Version 0.6 (brouillon)**

@@ -1,5 +1,4 @@
 // Shared types between backend and frontend.
-// Source of truth: .docs/backend_contract.md (v0.3).
 
 // ─── Game (contract §2) ──────────────────────────────────────────────
 
@@ -22,6 +21,13 @@ export interface Player {
 	blockedUntil: number;
 	status: PlayerStatus;
 	finishedAt: number | null;
+	rank: number | null; // 1 beeing the 1st
+}
+
+// Number of players allowed in a game (contract §3.1).
+export interface PlayerLimits {
+	min: number; // players needed to start
+	max: number; // players allowed in the game
 }
 
 export interface Game {
@@ -31,8 +37,9 @@ export interface Game {
 	finishDistance: number;
 	countdownEndsAt: number | null;
 	startedAt: number | null;
-	winnerId: string | null;
 	raceEndsAt: number | null;
+	winnerId: string | null;
+	playerLimits: PlayerLimits;
 }
 
 // ─── Lobby (contract §6) ─────────────────────────────────────────────
