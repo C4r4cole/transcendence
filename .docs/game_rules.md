@@ -1,6 +1,6 @@
 # ft_transcendence — Cahier des charges fonctionnel
 
-**Version :** 1.3  
+**Version :** 1.5  
 **Type :** Jeu de course à pied multijoueur en 2D  
 **Statut :** Règles principales définies — paramètres d'équilibrage à préciser après les premiers tests de jeu
 
@@ -116,7 +116,9 @@ Elle sera choisie ultérieurement, notamment en fonction des premiers tests de g
 
 ### 5.1. Mode solo
 
-La course se termine lorsque le joueur franchit la ligne d'arrivée.
+La course se termine lorsque le joueur franchit la ligne d'arrivée. Elle se termine aussi s'il abandonne, ou à l'expiration du temps limite (§5.4) : il n'a alors pas de temps de course.
+
+La règle du dernier coureur restant (§5.2, §5.3) ne s'applique pas : seul en piste, le joueur court jusqu'à l'arrivée.
 
 Son temps de course est enregistré :
 
@@ -228,6 +230,7 @@ Le développement devra privilégier :
 - **Créateur qui quitte pendant une course :** la course continue, il est compté comme ayant abandonné, et le lobby est détruit à la fin (§2.3).
 - **Déconnexion pendant une course :** l'abandon est définitif, il n'y a pas de reprise de place à la reconnexion. À revoir si besoin (§6).
 - **Mode solo :** le meilleur temps est enregistré, et il y a un classement solo (§5.1).
+- **Fin d'une course solo (2026-12-16) :** arrivée, abandon ou temps limite. La règle du dernier coureur restant ne s'applique pas (§5.1).
 - **Multijoueur local :** les courses ne sont pas enregistrées. Le 2ᵉ joueur n'a pas de compte, donc la course ne peut pas être attribuée à deux joueurs. Et l'enregistrer pour le seul joueur connecté permettrait de gonfler ses statistiques en jouant contre soi-même (§7).
 
 ### 9.2. Paramètres de gameplay (en suspens)
