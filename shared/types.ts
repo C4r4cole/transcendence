@@ -24,6 +24,12 @@ export interface Player {
 	rank: number | null; // 1 beeing the 1st
 }
 
+// Number of players allowed in a game (contract §3.1).
+export interface PlayerLimits {
+	min: number; // players needed to start
+	max: number; // players allowed in the game
+}
+
 export interface Game {
 	id: string;
 	players: Player[];
@@ -33,6 +39,7 @@ export interface Game {
 	startedAt: number | null;
 	raceEndsAt: number | null;
 	winnerId: string | null;
+	playerLimits: PlayerLimits;
 }
 
 // ─── Lobby (contract §6) ─────────────────────────────────────────────

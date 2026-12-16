@@ -1,16 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type {
 	Game,
-	Player,
-	Key,
 	GameErrorCode,
+	Key,
+	Player,
+	PlayerLimits,
 } from "../../../shared/types.js";
 import {
-	FINISH_DISTANCE,
-	COUNTDOWN_MS,
 	BLOCK_MS,
-	MIN_PLAYERS,
-	MAX_PLAYERS,
+	COUNTDOWN_MS,
+	FINISH_DISTANCE,
 	RACE_TIMEOUT_MS,
 } from "./constants.js";
 
@@ -24,7 +23,16 @@ export class GameError extends Error {
 	}
 }
 
-export function createGame(): Game {
+export function createGame(playerLimits: PlayerLimits): Game {
+	const { min, max } = playerLimits;
+	if (
+		!Number.isInteger(min) ||
+		!Number.isInteger(max) ||
+		min < 1 ||
+		min > max
+	)
+		throw new RangeError(`invalid player limits: min=${min}, max=${max}`);
+
 	return {
 		id: randomUUID(),
 		players: [],
@@ -34,6 +42,7 @@ export function createGame(): Game {
 		startedAt: null,
 		winnerId: null,
 		raceEndsAt: null,
+		playerLimits: { min, max },
 	};
 }
 
@@ -42,7 +51,8 @@ export function addPlayer(game: Game, playerId: string): Player {
 	if (existing) return existing;
 
 	if (game.status !== "waiting") throw new GameError("GAME_NOT_WAITING");
-	if (game.players.length >= MAX_PLAYERS) throw new GameError("GAME_FULL");
+	if (game.players.length >= game.playerLimits.max)
+		throw new GameError("GAME_FULL");
 
 	const player: Player = {
 		id: playerId,
@@ -59,7 +69,7 @@ export function addPlayer(game: Game, playerId: string): Player {
 
 export function startGame(game: Game, now: number): Game {
 	if (game.status !== "waiting") throw new GameError("GAME_NOT_WAITING");
-	if (game.players.length < MIN_PLAYERS)
+	if (game.players.length < game.playerLimits.min)
 		throw new GameError("NOT_ENOUGH_PLAYERS");
 
 	game.status = "countdown";
@@ -174,8 +184,10 @@ function checkRaceEnd(game: Game, now: number): void {
 	}
 
 	const actives = game.players.filter((p) => p.status === "active");
-
-	if (actives.length <= 1) {
+	if (
+		actives.length === 0 ||
+		(game.players.length > 1 && actives.length === 1)
+	) {
 		game.status = "finished";
 		if (actives.length === 1) {
 			if (game.winnerId === null) game.winnerId = actives[0].id;
