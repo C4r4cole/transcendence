@@ -6,7 +6,8 @@ function App() {
 	const [game, setGame] = useState<Game | null>(null);
 
 	useEffect(() => {
-		const socket = new WebSocket("ws://localhost:3000/ws");
+		const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+		const socket = new WebSocket(`${wsProtocol}//${window.location.host}/ws`);
 
 		socket.onopen = () => {
 			console.log("Connecté au backend !");
