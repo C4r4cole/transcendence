@@ -122,7 +122,7 @@ const start = async () => {
 	try {
 		app.get("/ws", { websocket: true }, onConnection);
 
-		await app.listen({ port: 3000 });
+		await app.listen({ port: 3000, host: "0.0.0.0" });
 		console.log("server started");
 	} catch (err) {
 		console.error(err);

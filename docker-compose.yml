@@ -1,0 +1,17 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${HTTPS_HOST:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    environment:
+      TLS_IP: "${TLS_IP:-}"
+    volumes:
+      - certs:/etc/nginx/certs
+volumes:
+  certs:
