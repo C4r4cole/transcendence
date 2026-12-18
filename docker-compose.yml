@@ -3,11 +3,13 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    ports:
-      - "127.0.0.1:3000:3000"
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
     ports:
-      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    volumes:
+      - certs:/etc/nginx/certs
+volumes:
+  certs:

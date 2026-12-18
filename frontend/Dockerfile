@@ -12,3 +12,8 @@ FROM nginx:alpine
 
 COPY --from=build usr/local/app/frontend/dist/ usr/share/nginx/html/
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+
+RUN apk add --no-cache openssl
+
+COPY frontend/generate-certs.sh /docker-entrypoint.d/40-generate-certs.sh
+RUN chmod +x /docker-entrypoint.d/40-generate-certs.sh
