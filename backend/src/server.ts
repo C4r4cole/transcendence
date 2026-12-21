@@ -510,7 +510,6 @@ setInterval(() => {
 			lastLogged.delete(g.id);
 			game = engine.createGame(ONLINE_LIMITS);
 			games.set(game.id, game);
-
 		}
 	}
 }, TICK_MS);
