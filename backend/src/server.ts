@@ -20,6 +20,7 @@ import type {
 	LobbySummary,
 	Player,
 	StartRaceMessage,
+	StateMessage,
 	WelcomeMessage,
 } from "../../shared/types.js";
 import { ONLINE_LIMITS } from "./game/constants.js";
@@ -140,11 +141,6 @@ function tryEngine(
 	}
 }
 
-function broadcast(game: Game) {
-	const msg = JSON.stringify({ type: "state", game });
-	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
-}
-
 function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
 	const lobbiesSummaries: LobbySummary[] = [];
 	for (const l of lobbies.values()) {
@@ -169,70 +165,65 @@ function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
 	return lobbiesSummaries;
 }
 
-function leaveOpenLobby(
+function broadcastGame(game: Game) {
+	const msg = JSON.stringify({ type: "state", game } satisfies StateMessage);
+	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
+}
+
+function broadcastLobby(lobby: Lobby) {
+	const msg = JSON.stringify({
+		type: "lobbyState",
+		lobby,
+	} satisfies LobbyStateMessage);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
+}
+
+function broadcastLobbyList(lobbies: Map<string, Lobby>) {
+	for (const c of clients.values()) {
+		if (c.name !== null && c.lobbyId === null)
+			sendLobbyList(c.socket, lobbies);
+	}
+}
+
+function broadcastLobbyClosed(lobby: Lobby) {
+	const msg = JSON.stringify({
+		type: "lobbyClosed",
+		lobbyId: lobby.id,
+		reason: "creatorLeft",
+	} satisfies LobbyClosedMessage);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
+}
+
+function sendLobbyList(socket: WebSocket, lobbies: Map<string, Lobby>) {
+	socket.send(
+		JSON.stringify({
+			type: "lobbyList",
+			lobbies: buildLobbyList(lobbies),
+		} satisfies LobbyListMessage),
+	);
+}
+
+function leaveLobby(
 	lobby: Lobby,
 	playerId: string,
 	clientConnection: ClientConnection,
 ) {
-	if (lobby.status === "open" && playerId !== lobby.creatorId) {
-		lobby.members = lobby.members.filter((m) => m.id !== playerId);
-		clientConnection.lobbyId = null;
-
-		const lobbyStateResponse: LobbyStateMessage = {
-			type: "lobbyState",
-			lobby: lobby,
-		};
-
-		const responseState = JSON.stringify(lobbyStateResponse);
-
-		for (const m of lobby.members) {
-			clients.get(m.id)?.socket.send(responseState);
-		}
-
-		const lobbyList = buildLobbyList(lobbies);
-
-		const lobbyListResponse: LobbyListMessage = {
-			type: "lobbyList",
-			lobbies: lobbyList,
-		};
-
-		const responseList = JSON.stringify(lobbyListResponse);
-		for (const c of clients.values()) {
-			if (c.name !== null && c.lobbyId === null)
-				c.socket.send(responseList);
-		}
-	}
-
-	if (lobby.status === "open" && playerId === lobby.creatorId) {
-		const lobbyCloseResponse: LobbyClosedMessage = {
-			type: "lobbyClosed",
-			lobbyId: lobby.id,
-			reason: "creatorLeft",
-		};
-
-		const response = JSON.stringify(lobbyCloseResponse);
-
-		for (const m of lobby.members) {
-			const client = clients.get(m.id);
-			if (client !== undefined) {
-				client.lobbyId = null;
-				if (m.id !== playerId) client.socket.send(response);
+	if (lobby.status === "open") {
+		if (playerId === lobby.creatorId) {
+			let c = clients.get(playerId);
+			if (c) c.lobbyId = null;
+			broadcastLobbyClosed(lobby);
+			for (const m of lobby.members) {
+				c = clients.get(m.id);
+				if (c) c.lobbyId = null;
 			}
+			lobbies.delete(lobby.id);
+		} else {
+			lobby.members = lobby.members.filter((m) => m.id !== playerId);
+			clientConnection.lobbyId = null;
+			broadcastLobby(lobby);
 		}
-		lobbies.delete(lobby.id);
-
-		const lobbyList = buildLobbyList(lobbies);
-
-		const lobbyListResponse: LobbyListMessage = {
-			type: "lobbyList",
-			lobbies: lobbyList,
-		};
-
-		const responseList = JSON.stringify(lobbyListResponse);
-		for (const c of clients.values()) {
-			if (c.name !== null && c.lobbyId === null)
-				c.socket.send(responseList);
-		}
+		broadcastLobbyList(lobbies);
 	}
 }
 
@@ -250,8 +241,9 @@ const onConnection = (socket: WebSocket) => {
 	console.log("Clients connected:", clients.size);
 
 	const sendError = (code: ErrorMessage["code"]): void => {
-		const response: ErrorMessage = { type: "error", code };
-		socket.send(JSON.stringify(response));
+		socket.send(
+			JSON.stringify({ type: "error", code } satisfies ErrorMessage),
+		);
 	};
 
 	socket.on("message", (raw) => {
@@ -269,7 +261,6 @@ const onConnection = (socket: WebSocket) => {
 			}
 
 			const name = message.name;
-
 			if (!isValidName(name)) {
 				sendError("INVALID_NAME");
 				return;
@@ -277,25 +268,16 @@ const onConnection = (socket: WebSocket) => {
 
 			clientConnection.name = name;
 
-			const welcomeResponse: WelcomeMessage = {
-				type: "welcome",
-				playerId,
-				name,
-			};
-			socket.send(JSON.stringify(welcomeResponse));
-
-			const lobbyList = buildLobbyList(lobbies);
-
-			const lobbyListResponse: LobbyListMessage = {
-				type: "lobbyList",
-				lobbies: lobbyList,
-			};
-			socket.send(JSON.stringify(lobbyListResponse));
-
+			socket.send(
+				JSON.stringify({
+					type: "welcome",
+					playerId,
+					name,
+				} satisfies WelcomeMessage),
+			);
+			sendLobbyList(socket, lobbies);
 			return;
-		}
-
-		if (isCreateLobbyMessage(message)) {
+		} else if (isCreateLobbyMessage(message)) {
 			if (clientConnection.name === null) {
 				sendError("NOT_IDENTIFIED");
 				return;
@@ -323,47 +305,17 @@ const onConnection = (socket: WebSocket) => {
 
 			lobbies.set(lobby.id, lobby);
 
-			const lobbyStateResponse: LobbyStateMessage = {
-				type: "lobbyState",
-				lobby: lobby,
-			};
-
-			socket.send(JSON.stringify(lobbyStateResponse));
-
-			const lobbyList = buildLobbyList(lobbies);
-
-			const lobbyListResponse: LobbyListMessage = {
-				type: "lobbyList",
-				lobbies: lobbyList,
-			};
-
-			for (const c of clients.values()) {
-				if (c.name !== null && c.lobbyId === null)
-					c.socket.send(JSON.stringify(lobbyListResponse));
-			}
-
+			broadcastLobby(lobby);
+			broadcastLobbyList(lobbies);
 			return;
-		}
-
-		if (isListLobbiesMessage(message)) {
+		} else if (isListLobbiesMessage(message)) {
 			if (clientConnection.name === null) {
 				sendError("NOT_IDENTIFIED");
 				return;
 			}
-
-			const lobbyList = buildLobbyList(lobbies);
-
-			const lobbyListResponse: LobbyListMessage = {
-				type: "lobbyList",
-				lobbies: lobbyList,
-			};
-
-			socket.send(JSON.stringify(lobbyListResponse));
-
+			sendLobbyList(socket, lobbies);
 			return;
-		}
-
-		if (isJoinLobbyMessage(message)) {
+		} else if (isJoinLobbyMessage(message)) {
 			if (clientConnection.name === null) {
 				sendError("NOT_IDENTIFIED");
 				return;
@@ -400,34 +352,10 @@ const onConnection = (socket: WebSocket) => {
 
 			clientConnection.lobbyId = message.lobbyId;
 
-			const lobbyStateResponse: LobbyStateMessage = {
-				type: "lobbyState",
-				lobby: joinLobby,
-			};
-
-			const responseState = JSON.stringify(lobbyStateResponse);
-
-			for (const m of joinLobby.members) {
-				clients.get(m.id)?.socket.send(responseState);
-			}
-
-			const lobbyList = buildLobbyList(lobbies);
-
-			const lobbyListResponse: LobbyListMessage = {
-				type: "lobbyList",
-				lobbies: lobbyList,
-			};
-
-			const responseList = JSON.stringify(lobbyListResponse);
-			for (const c of clients.values()) {
-				if (c.name !== null && c.lobbyId === null)
-					c.socket.send(responseList);
-			}
-
+			broadcastLobby(joinLobby);
+			broadcastLobbyList(lobbies);
 			return;
-		}
-
-		if (isLeaveLobbyMessage(message)) {
+		} else if (isLeaveLobbyMessage(message)) {
 			if (clientConnection.name === null) {
 				sendError("NOT_IDENTIFIED");
 				return;
@@ -443,12 +371,10 @@ const onConnection = (socket: WebSocket) => {
 			if (lobby === undefined) return;
 
 			if (lobby.status === "open")
-				leaveOpenLobby(lobby, playerId, clientConnection);
+				leaveLobby(lobby, playerId, clientConnection);
 
 			return;
-		}
-
-		if (isStartRaceMessage(message)) {
+		} else if (isStartRaceMessage(message)) {
 			if (clientConnection.name === null) {
 				sendError("NOT_IDENTIFIED");
 				return;
@@ -494,58 +420,43 @@ const onConnection = (socket: WebSocket) => {
 					lobby.gameId = game.id;
 					lobby.status = "racing";
 
-					const lobbyStateResponse: LobbyStateMessage = {
-						type: "lobbyState",
-						lobby: lobby,
-					};
-
-					const responseState = JSON.stringify(lobbyStateResponse);
-
-					for (const m of lobby.members) {
-						clients.get(m.id)?.socket.send(responseState);
-					}
+					broadcastLobby(lobby);
 				},
 				sendError,
 			);
+		} else if (isInputMessage(message)) {
+			if (clientConnection.name === null) {
+				sendError("NOT_IDENTIFIED");
+				return;
+			}
 
-			return;
+			if (clientConnection.lobbyId === null) return;
+
+			const lobby = lobbies.get(clientConnection.lobbyId);
+
+			if (lobby === undefined) return;
+
+			if (lobby.gameId === null) return;
+
+			const game = games.get(lobby.gameId);
+
+			if (game === undefined) return;
+
+			tryEngine(
+				game.id,
+				() => {
+					engine.handleInput(
+						game,
+						playerId,
+						message.key,
+						performance.now(),
+					);
+				},
+				sendError,
+			);
 		}
-
-		if (!isInputMessage(message)) {
-			console.error("ERROR: Invalid message");
-			return;
-		}
-
-		if (clientConnection.name === null) {
-			sendError("NOT_IDENTIFIED");
-			return;
-		}
-
-		if (clientConnection.lobbyId === null) return;
-
-		const lobby = lobbies.get(clientConnection.lobbyId);
-
-		if (lobby === undefined) return;
-
-		if (lobby.gameId === null) return;
-
-		const game = games.get(lobby.gameId);
-
-		if (game === undefined) return;
-
-		tryEngine(
-			game.id,
-			() => {
-				engine.handleInput(
-					game,
-					playerId,
-					message.key,
-					performance.now(),
-				);
-			},
-			sendError,
-		);
 	});
+
 	socket.on("close", () => {
 		clients.delete(playerId);
 
@@ -555,7 +466,7 @@ const onConnection = (socket: WebSocket) => {
 				clientConnection.lobbyId === l.id &&
 				l.status === "open"
 			)
-				leaveOpenLobby(l, playerId, clientConnection);
+				leaveLobby(l, playerId, clientConnection);
 		}
 
 		tryEngine(
@@ -566,7 +477,7 @@ const onConnection = (socket: WebSocket) => {
 			(code) =>
 				console.error(`[game ${myGame.id}] leave refused: ${code}`),
 		);
-		broadcast(myGame);
+		broadcastGame(myGame);
 	});
 };
 
@@ -592,13 +503,14 @@ setInterval(() => {
 			() => engine.updateGame(g, now),
 			() => {},
 		);
-		broadcast(g);
+		broadcastGame(g);
 		logState(g);
 		if (g.status === "finished") {
 			games.delete(g.id);
 			lastLogged.delete(g.id);
 			game = engine.createGame(ONLINE_LIMITS);
 			games.set(game.id, game);
+
 		}
 	}
 }, TICK_MS);
