@@ -42,8 +42,6 @@ const clients = new Map<string, ClientConnection>();
 const lobbies = new Map<string, Lobby>();
 
 const games = new Map<string, Game>();
-let game = engine.createGame(ONLINE_LIMITS);
-games.set(game.id, game);
 
 function isInputMessage(value: unknown): value is InputMessage {
 	if (value === null || typeof value !== "object") return false;
@@ -203,33 +201,63 @@ function sendLobbyList(socket: WebSocket, lobbies: Map<string, Lobby>) {
 	);
 }
 
+// Destroys the lobby: members are told and go back to the lobby list.
+// The caller sends the updated lobbyList.
+function closeLobby(lobby: Lobby) {
+	broadcastLobbyClosed(lobby);
+	for (const m of lobby.members) {
+		const c = clients.get(m.id);
+		if (c) c.lobbyId = null;
+	}
+	lobbies.delete(lobby.id);
+}
+
+// Contract §6 "Fin de course": the lobby reopens if its creator is still
+// a member, otherwise it is destroyed.
+function onRaceFinished(lobby: Lobby) {
+	if (lobby.members.some((m) => m.id === lobby.creatorId)) {
+		lobby.status = "open";
+		lobby.gameId = null;
+		broadcastLobby(lobby);
+	} else {
+		closeLobby(lobby);
+	}
+	broadcastLobbyList(lobbies);
+}
+
+// Contract §6 "Quitter": the leaver is removed from members first, so the
+// messages below only reach the remaining members.
 function leaveLobby(
 	lobby: Lobby,
 	playerId: string,
 	clientConnection: ClientConnection,
 ) {
-	if (lobby.status === "open") {
-		if (playerId === lobby.creatorId) {
-			let c = clients.get(playerId);
-			if (c) c.lobbyId = null;
-			broadcastLobbyClosed(lobby);
-			for (const m of lobby.members) {
-				c = clients.get(m.id);
-				if (c) c.lobbyId = null;
-			}
-			lobbies.delete(lobby.id);
-		} else {
-			lobby.members = lobby.members.filter((m) => m.id !== playerId);
-			clientConnection.lobbyId = null;
-			broadcastLobby(lobby);
-		}
-		broadcastLobbyList(lobbies);
+	lobby.members = lobby.members.filter((m) => m.id !== playerId);
+	clientConnection.lobbyId = null;
+
+	if (lobby.status === "racing") {
+		// Definitive abandon. The race goes on even if the creator left:
+		// the tick ends it and onRaceFinished decides the lobby's fate.
+		const game =
+			lobby.gameId === null ? undefined : games.get(lobby.gameId);
+		if (game !== undefined)
+			tryEngine(
+				game.id,
+				() => engine.leaveGame(game, playerId, performance.now()),
+				(code) =>
+					console.error(`[game ${game.id}] leave refused: ${code}`),
+			);
+		broadcastLobby(lobby);
+	} else if (playerId === lobby.creatorId) {
+		closeLobby(lobby);
+	} else {
+		broadcastLobby(lobby);
 	}
+	broadcastLobbyList(lobbies);
 }
 
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
-	const myGame = game;
 
 	const clientConnection: ClientConnection = {
 		socket,
@@ -370,9 +398,7 @@ const onConnection = (socket: WebSocket) => {
 
 			if (lobby === undefined) return;
 
-			if (lobby.status === "open")
-				leaveLobby(lobby, playerId, clientConnection);
-
+			leaveLobby(lobby, playerId, clientConnection);
 			return;
 		} else if (isStartRaceMessage(message)) {
 			if (clientConnection.name === null) {
@@ -460,24 +486,11 @@ const onConnection = (socket: WebSocket) => {
 	socket.on("close", () => {
 		clients.delete(playerId);
 
-		for (const l of lobbies.values()) {
-			if (
-				clientConnection.lobbyId !== null &&
-				clientConnection.lobbyId === l.id &&
-				l.status === "open"
-			)
-				leaveLobby(l, playerId, clientConnection);
-		}
+		if (clientConnection.lobbyId === null) return;
+		const myLobby = lobbies.get(clientConnection.lobbyId);
+		if (!myLobby) return;
 
-		tryEngine(
-			myGame.id,
-			() => {
-				engine.leaveGame(myGame, playerId, performance.now());
-			},
-			(code) =>
-				console.error(`[game ${myGame.id}] leave refused: ${code}`),
-		);
-		broadcastGame(myGame);
+		leaveLobby(myLobby, playerId, clientConnection);
 	});
 };
 
@@ -497,20 +510,24 @@ start();
 
 setInterval(() => {
 	const now = performance.now();
-	for (const g of games.values()) {
+
+	for (const l of lobbies.values()) {
+		if (l.status !== "racing" || l.gameId === null) continue;
+		const game = games.get(l.gameId);
+		if (game === undefined) continue;
+
 		tryEngine(
-			g.id,
-			() => engine.updateGame(g, now),
+			game.id,
+			() => engine.updateGame(game, now),
 			() => {},
 		);
-		broadcastGame(g);
-		logState(g);
-		if (g.status === "finished") {
-			games.delete(g.id);
-			lastLogged.delete(g.id);
-			game = engine.createGame(ONLINE_LIMITS);
-			games.set(game.id, game);
-		}
+		broadcastGame(game);
+		logState(game);
+		if (game.status !== "finished") continue;
+
+		games.delete(game.id);
+		lastLogged.delete(game.id);
+		onRaceFinished(l);
 	}
 }, TICK_MS);
 
