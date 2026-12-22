@@ -480,6 +480,9 @@ const onConnection = (socket: WebSocket) => {
 				},
 				sendError,
 			);
+		} else {
+			sendError("INVALID_MESSAGE");
+			return;
 		}
 	});
 
