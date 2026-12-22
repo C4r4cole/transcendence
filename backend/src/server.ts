@@ -140,27 +140,13 @@ function tryEngine(
 }
 
 function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
-	const lobbiesSummaries: LobbySummary[] = [];
-	for (const l of lobbies.values()) {
-		let creatorName: string = "";
-		for (const m of l.members) {
-			if (l.creatorId === m.id) {
-				creatorName = m.name;
-			}
-		}
-
-		const lobbySummary: LobbySummary = {
-			id: l.id,
-			creatorName: creatorName,
-			playerCount: l.members.length,
-			maxPlayers: ONLINE_LIMITS.max,
-			status: l.status,
-		};
-
-		lobbiesSummaries.push(lobbySummary);
-	}
-
-	return lobbiesSummaries;
+	return Array.from(lobbies.values(), (l) => ({
+		id: l.id,
+		creatorName: l.members.find((m) => m.id === l.creatorId)?.name ?? "",
+		playerCount: l.members.length,
+		maxPlayers: ONLINE_LIMITS.max,
+		status: l.status,
+	}));
 }
 
 function broadcastGame(game: Game) {
