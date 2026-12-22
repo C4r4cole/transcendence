@@ -279,6 +279,7 @@ const onConnection = (socket: WebSocket) => {
 		try {
 			message = JSON.parse(raw.toString());
 		} catch {
+			sendError("INVALID_MESSAGE");
 			return;
 		}
 
