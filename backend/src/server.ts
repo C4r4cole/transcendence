@@ -18,13 +18,13 @@ import type {
 	LobbyMember,
 	LobbyStateMessage,
 	LobbySummary,
-	Player,
 	StartRaceMessage,
 	StateMessage,
 	WelcomeMessage,
 } from "../../shared/types.js";
 import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
+import { forgetGame, logState } from "./gameLog.js";
 
 const TICK_MS = 50;
 
@@ -530,53 +530,7 @@ setInterval(() => {
 		if (game.status !== "finished") continue;
 
 		games.delete(game.id);
-		lastLogged.delete(game.id);
+		forgetGame(game.id);
 		onRaceFinished(l);
 	}
 }, TICK_MS);
-
-// Last logged "signature" of each game: we only log when it changes.
-const lastLogged = new Map<string, string>();
-
-function shortId(id: string): string {
-	return id.slice(0, 8);
-}
-
-function describePlayer(game: Game, p: Player): string {
-	const label = `${shortId(p.id)} ${p.status}`;
-	if (
-		p.status === "finished" &&
-		p.finishedAt !== null &&
-		game.startedAt !== null
-	) {
-		const seconds = (p.finishedAt - game.startedAt) / 1000;
-		return `${label} in ${seconds.toFixed(2)}s`;
-	}
-	return `${label} at ${p.position}/${game.finishDistance}`;
-}
-
-// One line per meaningful change: game status, players joining/leaving,
-// or a player finishing / abandoning / being marked dnf.
-function logState(game: Game): void {
-	const signature =
-		game.status +
-		"|" +
-		game.players.map((p) => `${p.id}:${p.status}:${p.rank}`).join(",");
-	if (lastLogged.get(game.id) === signature) return;
-	lastLogged.set(game.id, signature);
-
-	let line =
-		`[game ${shortId(game.id)}] ${game.status}` +
-		` (${game.players.length} players)`;
-	if (game.players.length > 0)
-		line += `: ${game.players.map((p) => describePlayer(game, p)).join(", ")}`;
-	if (game.winnerId !== null) line += ` | winner ${shortId(game.winnerId)}`;
-	const ranked = game.players
-		.filter((p) => p.rank !== null)
-		.sort((a, b) => (a.rank as number) - (b.rank as number));
-	if (ranked.length > 0)
-		line +=
-			" | ranking " +
-			ranked.map((p) => `${p.rank}. ${shortId(p.id)}`).join(", ");
-	console.log(line);
-}
