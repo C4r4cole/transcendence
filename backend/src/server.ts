@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
-import type { WebSocket } from "ws";
+import type { RawData, WebSocket } from "ws";
 import type {
+	ClientMessage,
 	CreateLobbyMessage,
 	ErrorMessage,
 	Game,
@@ -242,6 +243,27 @@ function leaveLobby(
 	broadcastLobbyList(lobbies);
 }
 
+function parseClientMessage(raw: RawData): ClientMessage | null {
+	let message: unknown;
+	try {
+		message = JSON.parse(raw.toString());
+	} catch {
+		return null;
+	}
+
+	if (
+		isHelloMessage(message) ||
+		isListLobbiesMessage(message) ||
+		isCreateLobbyMessage(message) ||
+		isJoinLobbyMessage(message) ||
+		isLeaveLobbyMessage(message) ||
+		isStartRaceMessage(message) ||
+		isInputMessage(message)
+	)
+		return message;
+	return null;
+}
+
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
 
@@ -261,15 +283,13 @@ const onConnection = (socket: WebSocket) => {
 	};
 
 	socket.on("message", (raw) => {
-		let message: unknown;
-		try {
-			message = JSON.parse(raw.toString());
-		} catch {
+		const message = parseClientMessage(raw);
+		if (message === null) {
 			sendError("INVALID_MESSAGE");
 			return;
 		}
 
-		if (isHelloMessage(message)) {
+		if (message.type === "hello") {
 			if (clientConnection.name !== null) {
 				sendError("ALREADY_IDENTIFIED");
 				return;
@@ -292,184 +312,171 @@ const onConnection = (socket: WebSocket) => {
 			);
 			sendLobbyList(socket, lobbies);
 			return;
-		} else if (isCreateLobbyMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
-				return;
-			}
+		}
 
-			if (clientConnection.lobbyId !== null) {
-				sendError("ALREADY_IN_LOBBY");
-				return;
-			}
-
-			const member: LobbyMember = {
-				id: playerId,
-				name: clientConnection.name,
-			};
-
-			const lobby: Lobby = {
-				id: randomUUID(),
-				creatorId: playerId,
-				members: [member],
-				status: "open",
-				gameId: null,
-			};
-
-			clientConnection.lobbyId = lobby.id;
-
-			lobbies.set(lobby.id, lobby);
-
-			broadcastLobby(lobby);
-			broadcastLobbyList(lobbies);
+		const name = clientConnection.name;
+		if (name === null) {
+			sendError("NOT_IDENTIFIED");
 			return;
-		} else if (isListLobbiesMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
+		}
+
+		switch (message.type) {
+			case "listLobbies": {
+				sendLobbyList(socket, lobbies);
 				return;
 			}
-			sendLobbyList(socket, lobbies);
-			return;
-		} else if (isJoinLobbyMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
+			case "createLobby": {
+				if (clientConnection.lobbyId !== null) {
+					sendError("ALREADY_IN_LOBBY");
+					return;
+				}
+
+				const member: LobbyMember = {
+					id: playerId,
+					name: name,
+				};
+
+				const lobby: Lobby = {
+					id: randomUUID(),
+					creatorId: playerId,
+					members: [member],
+					status: "open",
+					gameId: null,
+				};
+
+				clientConnection.lobbyId = lobby.id;
+
+				lobbies.set(lobby.id, lobby);
+
+				broadcastLobby(lobby);
+				broadcastLobbyList(lobbies);
 				return;
 			}
+			case "joinLobby": {
+				if (clientConnection.lobbyId !== null) {
+					sendError("ALREADY_IN_LOBBY");
+					return;
+				}
 
-			if (clientConnection.lobbyId !== null) {
-				sendError("ALREADY_IN_LOBBY");
+				const joinLobby = lobbies.get(message.lobbyId);
+
+				if (joinLobby === undefined) {
+					sendError("LOBBY_NOT_FOUND");
+					return;
+				}
+
+				if (joinLobby.status === "racing") {
+					sendError("LOBBY_RACING");
+					return;
+				}
+
+				if (joinLobby.members.length >= ONLINE_LIMITS.max) {
+					sendError("LOBBY_FULL");
+					return;
+				}
+
+				const member: LobbyMember = {
+					id: playerId,
+					name: name,
+				};
+
+				joinLobby.members.push(member);
+
+				clientConnection.lobbyId = message.lobbyId;
+
+				broadcastLobby(joinLobby);
+				broadcastLobbyList(lobbies);
 				return;
 			}
+			case "leaveLobby": {
+				if (clientConnection.lobbyId === null) {
+					sendError("NOT_IN_LOBBY");
+					return;
+				}
 
-			const joinLobby = lobbies.get(message.lobbyId);
+				const lobby = lobbies.get(clientConnection.lobbyId);
 
-			if (joinLobby === undefined) {
-				sendError("LOBBY_NOT_FOUND");
+				if (lobby === undefined) return;
+
+				leaveLobby(lobby, playerId, clientConnection);
 				return;
 			}
+			case "startRace": {
+				if (clientConnection.lobbyId === null) {
+					sendError("NOT_IN_LOBBY");
+					return;
+				}
 
-			if (joinLobby.status === "racing") {
-				sendError("LOBBY_RACING");
+				const lobby = lobbies.get(clientConnection.lobbyId);
+
+				if (lobby === undefined) {
+					sendError("NOT_IN_LOBBY");
+					return;
+				}
+
+				if (lobby.creatorId !== playerId) {
+					sendError("NOT_CREATOR");
+					return;
+				}
+
+				if (lobby.status === "racing") {
+					sendError("LOBBY_RACING");
+					return;
+				}
+
+				if (lobby.members.length < ONLINE_LIMITS.min) {
+					sendError("NOT_ENOUGH_PLAYERS");
+					return;
+				}
+
+				const game = engine.createGame(ONLINE_LIMITS);
+
+				tryEngine(
+					game.id,
+					() => {
+						for (const m of lobby.members) {
+							engine.addPlayer(game, m.id);
+						}
+						engine.startGame(game, performance.now());
+						games.set(game.id, game);
+						lobby.gameId = game.id;
+						lobby.status = "racing";
+
+						broadcastLobby(lobby);
+					},
+					sendError,
+				);
 				return;
 			}
+			case "input": {
+				if (clientConnection.lobbyId === null) return;
 
-			if (joinLobby.members.length >= ONLINE_LIMITS.max) {
-				sendError("LOBBY_FULL");
+				const lobby = lobbies.get(clientConnection.lobbyId);
+
+				if (lobby === undefined) return;
+
+				if (lobby.gameId === null) return;
+
+				const game = games.get(lobby.gameId);
+
+				if (game === undefined) return;
+
+				tryEngine(
+					game.id,
+					() => {
+						engine.handleInput(
+							game,
+							playerId,
+							message.key,
+							performance.now(),
+						);
+					},
+					sendError,
+				);
 				return;
 			}
-
-			const member: LobbyMember = {
-				id: playerId,
-				name: clientConnection.name,
-			};
-
-			joinLobby.members.push(member);
-
-			clientConnection.lobbyId = message.lobbyId;
-
-			broadcastLobby(joinLobby);
-			broadcastLobbyList(lobbies);
-			return;
-		} else if (isLeaveLobbyMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
-				return;
-			}
-
-			if (clientConnection.lobbyId === null) {
-				sendError("NOT_IN_LOBBY");
-				return;
-			}
-
-			const lobby = lobbies.get(clientConnection.lobbyId);
-
-			if (lobby === undefined) return;
-
-			leaveLobby(lobby, playerId, clientConnection);
-			return;
-		} else if (isStartRaceMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
-				return;
-			}
-
-			if (clientConnection.lobbyId === null) {
-				sendError("NOT_IN_LOBBY");
-				return;
-			}
-
-			const lobby = lobbies.get(clientConnection.lobbyId);
-
-			if (lobby === undefined) {
-				sendError("NOT_IN_LOBBY");
-				return;
-			}
-
-			if (lobby.creatorId !== playerId) {
-				sendError("NOT_CREATOR");
-				return;
-			}
-
-			if (lobby.status === "racing") {
-				sendError("LOBBY_RACING");
-				return;
-			}
-
-			if (lobby.members.length < ONLINE_LIMITS.min) {
-				sendError("NOT_ENOUGH_PLAYERS");
-				return;
-			}
-
-			const game = engine.createGame(ONLINE_LIMITS);
-
-			tryEngine(
-				game.id,
-				() => {
-					for (const m of lobby.members) {
-						engine.addPlayer(game, m.id);
-					}
-					engine.startGame(game, performance.now());
-					games.set(game.id, game);
-					lobby.gameId = game.id;
-					lobby.status = "racing";
-
-					broadcastLobby(lobby);
-				},
-				sendError,
-			);
-		} else if (isInputMessage(message)) {
-			if (clientConnection.name === null) {
-				sendError("NOT_IDENTIFIED");
-				return;
-			}
-
-			if (clientConnection.lobbyId === null) return;
-
-			const lobby = lobbies.get(clientConnection.lobbyId);
-
-			if (lobby === undefined) return;
-
-			if (lobby.gameId === null) return;
-
-			const game = games.get(lobby.gameId);
-
-			if (game === undefined) return;
-
-			tryEngine(
-				game.id,
-				() => {
-					engine.handleInput(
-						game,
-						playerId,
-						message.key,
-						performance.now(),
-					);
-				},
-				sendError,
-			);
-		} else {
-			sendError("INVALID_MESSAGE");
-			return;
+			default:
+				message satisfies never;
 		}
 	});
 
