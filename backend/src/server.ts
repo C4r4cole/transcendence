@@ -123,6 +123,13 @@ function isValidName(value: string): boolean {
 	return regex.test(value);
 }
 
+function isNameTaken(name: string): boolean {
+	for (const c of clients.values()) {
+		if (c.name === name) return true;
+	}
+	return false;
+}
+
 function tryEngine(
 	gameId: string,
 	call: () => void,
@@ -300,6 +307,10 @@ const onConnection = (socket: WebSocket) => {
 				sendError("INVALID_NAME");
 				return;
 			}
+			if (isNameTaken(name)) {
+				sendError("NAME_TAKEN");
+				return;
+			}
 
 			clientConnection.name = name;
 
@@ -443,6 +454,7 @@ const onConnection = (socket: WebSocket) => {
 						lobby.status = "racing";
 
 						broadcastLobby(lobby);
+						broadcastLobbyList(lobbies);
 					},
 					sendError,
 				);
