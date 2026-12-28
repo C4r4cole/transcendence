@@ -3,6 +3,16 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    depends_on:
+      database:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5555:5555"
+    env_file:
+      - .env
+    networks:
+      - trs
+
   frontend:
     build:
       context: .
@@ -11,7 +21,64 @@ services:
       - "${HTTPS_HOST:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
     environment:
       TLS_IP: "${TLS_IP:-}"
+    depends_on:
+      database:
+        condition: service_healthy
     volumes:
       - certs:/etc/nginx/certs
+    networks:
+      - trs
+  # database:
+  #   build:
+  #     context: .
+  #     dockerfile : database/Dockerfile
+  #   restart: always
+  #   environment:
+  #     - POSTGRES_DB=postgres
+  #     - POSTGRES_USER=postgres
+  #     - POSTGRES_PASSWORD=prisma
+  #   ports:
+  #     - "5432:5432"
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+  #     interval: 5s
+  #     timeout: 2s
+  #     retries: 20
+
+  database:
+    image: postgres:17
+    hostname: database
+    container_name: database
+    restart: always
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: prisma
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks:
+      - trs
+
 volumes:
   certs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /Users/Martin/Documents/Projects/transcendence/volumes/cert_v
+  database:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /Users/Martin/Documents/Projects/transcendence/volumes/db_v
+
+networks:
+  trs:
