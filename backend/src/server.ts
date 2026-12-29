@@ -1,31 +1,23 @@
 import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
-import type { RawData, WebSocket } from "ws";
 import type {
-	ClientMessage,
-	CreateLobbyMessage,
 	ErrorMessage,
 	Game,
 	GameErrorCode,
-	HelloMessage,
-	InputMessage,
-	JoinLobbyMessage,
-	LeaveLobbyMessage,
-	ListLobbiesMessage,
 	Lobby,
 	LobbyClosedMessage,
 	LobbyListMessage,
 	LobbyMember,
 	LobbyStateMessage,
 	LobbySummary,
-	StartRaceMessage,
 	StateMessage,
 	WelcomeMessage,
 } from "../../shared/types.js";
 import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
 import { forgetGame, logState } from "./gameLog.js";
+import { isValidName, parseClientMessage } from "./websocket/messages.js";
 
 const TICK_MS = 50;
 
@@ -43,85 +35,6 @@ const clients = new Map<string, ClientConnection>();
 const lobbies = new Map<string, Lobby>();
 
 const games = new Map<string, Game>();
-
-function isInputMessage(value: unknown): value is InputMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value) || !("key" in value)) return false;
-
-	if (value.type !== "input") return false;
-	if (value.key !== "left" && value.key !== "right") return false;
-
-	return true;
-}
-
-function isHelloMessage(value: unknown): value is HelloMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value) || !("name" in value)) return false;
-
-	if (value.type !== "hello") return false;
-	if (typeof value.name !== "string") return false;
-
-	return true;
-}
-
-function isCreateLobbyMessage(value: unknown): value is CreateLobbyMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value)) return false;
-
-	if (value.type !== "createLobby") return false;
-
-	return true;
-}
-
-function isListLobbiesMessage(value: unknown): value is ListLobbiesMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value)) return false;
-
-	if (value.type !== "listLobbies") return false;
-
-	return true;
-}
-
-function isJoinLobbyMessage(value: unknown): value is JoinLobbyMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value) || !("lobbyId" in value)) return false;
-
-	if (value.type !== "joinLobby") return false;
-
-	if (typeof value.lobbyId !== "string") return false;
-
-	return true;
-}
-
-function isLeaveLobbyMessage(value: unknown): value is LeaveLobbyMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value)) return false;
-
-	if (value.type !== "leaveLobby") return false;
-
-	return true;
-}
-
-function isStartRaceMessage(value: unknown): value is StartRaceMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value)) return false;
-
-	if (value.type !== "startRace") return false;
-
-	return true;
-}
-
-function isValidName(value: string): boolean {
-	const regex = /^[a-zA-Z0-9_-]{3,16}$/;
-	return regex.test(value);
-}
 
 function isNameTaken(name: string): boolean {
 	for (const c of clients.values()) {
@@ -248,27 +161,6 @@ function leaveLobby(
 		broadcastLobby(lobby);
 	}
 	broadcastLobbyList(lobbies);
-}
-
-function parseClientMessage(raw: RawData): ClientMessage | null {
-	let message: unknown;
-	try {
-		message = JSON.parse(raw.toString());
-	} catch {
-		return null;
-	}
-
-	if (
-		isHelloMessage(message) ||
-		isListLobbiesMessage(message) ||
-		isCreateLobbyMessage(message) ||
-		isJoinLobbyMessage(message) ||
-		isLeaveLobbyMessage(message) ||
-		isStartRaceMessage(message) ||
-		isInputMessage(message)
-	)
-		return message;
-	return null;
 }
 
 const onConnection = (socket: WebSocket) => {
