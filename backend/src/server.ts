@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
+import type { WebSocket } from "ws";
 import type {
 	ErrorMessage,
 	Game,
 	GameErrorCode,
 	Lobby,
 	LobbyClosedMessage,
+	LobbyErrorCode,
 	LobbyListMessage,
-	LobbyMember,
 	LobbyStateMessage,
 	LobbySummary,
 	StateMessage,
@@ -17,6 +18,12 @@ import type {
 import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
 import { forgetGame, logState } from "./gameLog.js";
+import {
+	createLobby,
+	joinLobby,
+	LobbyError,
+	lobbies,
+} from "./lobby/manager.js";
 import { isValidName, parseClientMessage } from "./websocket/messages.js";
 
 const TICK_MS = 50;
@@ -32,7 +39,6 @@ type ClientConnection = {
 };
 
 const clients = new Map<string, ClientConnection>();
-const lobbies = new Map<string, Lobby>();
 
 const games = new Map<string, Game>();
 
@@ -41,6 +47,21 @@ function isNameTaken(name: string): boolean {
 		if (c.name === name) return true;
 	}
 	return false;
+}
+
+function tryLobby(
+	call: () => void,
+	onRefused: (code: LobbyErrorCode) => void,
+): void {
+	try {
+		call();
+	} catch (e) {
+		if (e instanceof LobbyError) {
+			onRefused(e.code);
+			return;
+		}
+		console.error("[lobby] manager bug:", e);
+	}
 }
 
 function tryEngine(
@@ -229,66 +250,26 @@ const onConnection = (socket: WebSocket) => {
 				return;
 			}
 			case "createLobby": {
-				if (clientConnection.lobbyId !== null) {
-					sendError("ALREADY_IN_LOBBY");
-					return;
-				}
+				tryLobby(() => {
+					const lobby = createLobby({ id: playerId, name });
+					clientConnection.lobbyId = lobby.id;
 
-				const member: LobbyMember = {
-					id: playerId,
-					name: name,
-				};
-
-				const lobby: Lobby = {
-					id: randomUUID(),
-					creatorId: playerId,
-					members: [member],
-					status: "open",
-					gameId: null,
-				};
-
-				clientConnection.lobbyId = lobby.id;
-
-				lobbies.set(lobby.id, lobby);
-
-				broadcastLobby(lobby);
-				broadcastLobbyList(lobbies);
+					broadcastLobby(lobby);
+					broadcastLobbyList(lobbies);
+				}, sendError);
 				return;
 			}
 			case "joinLobby": {
-				if (clientConnection.lobbyId !== null) {
-					sendError("ALREADY_IN_LOBBY");
-					return;
-				}
+				tryLobby(() => {
+					const lobby = joinLobby(message.lobbyId, {
+						id: playerId,
+						name,
+					});
+					clientConnection.lobbyId = lobby.id;
 
-				const joinLobby = lobbies.get(message.lobbyId);
-
-				if (joinLobby === undefined) {
-					sendError("LOBBY_NOT_FOUND");
-					return;
-				}
-
-				if (joinLobby.status === "racing") {
-					sendError("LOBBY_RACING");
-					return;
-				}
-
-				if (joinLobby.members.length >= ONLINE_LIMITS.max) {
-					sendError("LOBBY_FULL");
-					return;
-				}
-
-				const member: LobbyMember = {
-					id: playerId,
-					name: name,
-				};
-
-				joinLobby.members.push(member);
-
-				clientConnection.lobbyId = message.lobbyId;
-
-				broadcastLobby(joinLobby);
-				broadcastLobbyList(lobbies);
+					broadcastLobby(lobby);
+					broadcastLobbyList(lobbies);
+				}, sendError);
 				return;
 			}
 			case "leaveLobby": {
