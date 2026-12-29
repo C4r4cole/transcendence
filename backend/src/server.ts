@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types.js";
 import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
+import { registerMetrics } from "./metrics.js";
 
 const TICK_MS = 50;
 
@@ -18,6 +19,7 @@ const app = Fastify();
 await app.register(fastifyWebsocket);
 
 const clients = new Map<string, WebSocket>();
+registerMetrics(app, () => clients.size);
 
 const games = new Map<string, Game>();
 let game = engine.createGame(ONLINE_LIMITS);
