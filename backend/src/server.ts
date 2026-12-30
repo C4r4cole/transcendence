@@ -3,12 +3,11 @@ import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { WebSocket } from "ws";
 import type {
+	ErrorCode,
 	ErrorMessage,
 	Game,
-	GameErrorCode,
 	Lobby,
 	LobbyClosedMessage,
-	LobbyErrorCode,
 	LobbyListMessage,
 	LobbyStateMessage,
 	LobbySummary,
@@ -20,9 +19,15 @@ import * as engine from "./game/engine.js";
 import { forgetGame, logState } from "./gameLog.js";
 import {
 	createLobby,
+	findGameOf,
+	findLobbyOf,
+	finishRace,
 	joinLobby,
 	LobbyError,
+	type LobbyUpdate,
+	leaveLobby,
 	lobbies,
+	startRace,
 } from "./lobby/manager.js";
 import { isValidName, parseClientMessage } from "./websocket/messages.js";
 
@@ -35,49 +40,24 @@ await app.register(fastifyWebsocket);
 type ClientConnection = {
 	socket: WebSocket;
 	name: string | null;
-	lobbyId: string | null;
 };
 
 const clients = new Map<string, ClientConnection>();
 
-const games = new Map<string, Game>();
-
-function isNameTaken(name: string): boolean {
-	for (const c of clients.values()) {
-		if (c.name === name) return true;
-	}
-	return false;
-}
-
-function tryLobby(
+// Runs a manager or engine call. A refusal (LobbyError, GameError) is given to
+// onRefused; any other exception is a bug, logged without killing the server.
+function tryAction(
 	call: () => void,
-	onRefused: (code: LobbyErrorCode) => void,
+	onRefused: (code: ErrorCode) => void,
 ): void {
 	try {
 		call();
 	} catch (e) {
-		if (e instanceof LobbyError) {
+		if (e instanceof LobbyError || e instanceof engine.GameError) {
 			onRefused(e.code);
 			return;
 		}
-		console.error("[lobby] manager bug:", e);
-	}
-}
-
-function tryEngine(
-	gameId: string,
-	call: () => void,
-	onRefused: (code: GameErrorCode) => void,
-): void {
-	try {
-		call();
-	} catch (e) {
-		if (e instanceof engine.GameError) {
-			onRefused(e.code);
-			return;
-		}
-		console.error(`[game ${gameId}] engine bug:`, e);
-		// closeGame(gameId);
+		console.error("[server] unexpected error:", e);
 	}
 }
 
@@ -107,8 +87,8 @@ function broadcastLobby(lobby: Lobby) {
 }
 
 function broadcastLobbyList(lobbies: Map<string, Lobby>) {
-	for (const c of clients.values()) {
-		if (c.name !== null && c.lobbyId === null)
+	for (const [id, c] of clients) {
+		if (c.name !== null && findLobbyOf(id) === undefined)
 			sendLobbyList(c.socket, lobbies);
 	}
 }
@@ -131,58 +111,11 @@ function sendLobbyList(socket: WebSocket, lobbies: Map<string, Lobby>) {
 	);
 }
 
-// Destroys the lobby: members are told and go back to the lobby list.
-// The caller sends the updated lobbyList.
-function closeLobby(lobby: Lobby) {
-	broadcastLobbyClosed(lobby);
-	for (const m of lobby.members) {
-		const c = clients.get(m.id);
-		if (c) c.lobbyId = null;
-	}
-	lobbies.delete(lobby.id);
-}
-
-// Contract §6 "Fin de course": the lobby reopens if its creator is still
-// a member, otherwise it is destroyed.
-function onRaceFinished(lobby: Lobby) {
-	if (lobby.members.some((m) => m.id === lobby.creatorId)) {
-		lobby.status = "open";
-		lobby.gameId = null;
-		broadcastLobby(lobby);
-	} else {
-		closeLobby(lobby);
-	}
-	broadcastLobbyList(lobbies);
-}
-
-// Contract §6 "Quitter": the leaver is removed from members first, so the
-// messages below only reach the remaining members.
-function leaveLobby(
-	lobby: Lobby,
-	playerId: string,
-	clientConnection: ClientConnection,
-) {
-	lobby.members = lobby.members.filter((m) => m.id !== playerId);
-	clientConnection.lobbyId = null;
-
-	if (lobby.status === "racing") {
-		// Definitive abandon. The race goes on even if the creator left:
-		// the tick ends it and onRaceFinished decides the lobby's fate.
-		const game =
-			lobby.gameId === null ? undefined : games.get(lobby.gameId);
-		if (game !== undefined)
-			tryEngine(
-				game.id,
-				() => engine.leaveGame(game, playerId, performance.now()),
-				(code) =>
-					console.error(`[game ${game.id}] leave refused: ${code}`),
-			);
-		broadcastLobby(lobby);
-	} else if (playerId === lobby.creatorId) {
-		closeLobby(lobby);
-	} else {
-		broadcastLobby(lobby);
-	}
+// Tells the remaining members what happened to their lobby, then refreshes the
+// list of everyone who is not in a lobby (including players who just left one).
+function broadcastLobbyUpdate({ lobby, closed }: LobbyUpdate) {
+	if (closed) broadcastLobbyClosed(lobby);
+	else broadcastLobby(lobby);
 	broadcastLobbyList(lobbies);
 }
 
@@ -192,13 +125,12 @@ const onConnection = (socket: WebSocket) => {
 	const clientConnection: ClientConnection = {
 		socket,
 		name: null,
-		lobbyId: null,
 	};
 	clients.set(playerId, clientConnection);
 
 	console.log("Clients connected:", clients.size);
 
-	const sendError = (code: ErrorMessage["code"]): void => {
+	const sendError = (code: ErrorCode): void => {
 		socket.send(
 			JSON.stringify({ type: "error", code } satisfies ErrorMessage),
 		);
@@ -252,114 +184,51 @@ const onConnection = (socket: WebSocket) => {
 				return;
 			}
 			case "createLobby": {
-				tryLobby(() => {
+				tryAction(() => {
 					const lobby = createLobby({ id: playerId, name });
-					clientConnection.lobbyId = lobby.id;
-
-					broadcastLobby(lobby);
-					broadcastLobbyList(lobbies);
+					broadcastLobbyUpdate({ lobby, closed: false });
 				}, sendError);
 				return;
 			}
 			case "joinLobby": {
-				tryLobby(() => {
+				tryAction(() => {
 					const lobby = joinLobby(message.lobbyId, {
 						id: playerId,
 						name,
 					});
-					clientConnection.lobbyId = lobby.id;
-
-					broadcastLobby(lobby);
-					broadcastLobbyList(lobbies);
+					broadcastLobbyUpdate({ lobby, closed: false });
 				}, sendError);
 				return;
 			}
 			case "leaveLobby": {
-				if (clientConnection.lobbyId === null) {
-					sendError("NOT_IN_LOBBY");
-					return;
-				}
-
-				const lobby = lobbies.get(clientConnection.lobbyId);
-
-				if (lobby === undefined) return;
-
-				leaveLobby(lobby, playerId, clientConnection);
+				tryAction(() => {
+					broadcastLobbyUpdate(
+						leaveLobby(playerId, performance.now()),
+					);
+				}, sendError);
 				return;
 			}
 			case "startRace": {
-				if (clientConnection.lobbyId === null) {
-					sendError("NOT_IN_LOBBY");
-					return;
-				}
-
-				const lobby = lobbies.get(clientConnection.lobbyId);
-
-				if (lobby === undefined) {
-					sendError("NOT_IN_LOBBY");
-					return;
-				}
-
-				if (lobby.creatorId !== playerId) {
-					sendError("NOT_CREATOR");
-					return;
-				}
-
-				if (lobby.status === "racing") {
-					sendError("LOBBY_RACING");
-					return;
-				}
-
-				if (lobby.members.length < ONLINE_LIMITS.min) {
-					sendError("NOT_ENOUGH_PLAYERS");
-					return;
-				}
-
-				const game = engine.createGame(ONLINE_LIMITS);
-
-				tryEngine(
-					game.id,
-					() => {
-						for (const m of lobby.members) {
-							engine.addPlayer(game, m.id);
-						}
-						engine.startGame(game, performance.now());
-						games.set(game.id, game);
-						lobby.gameId = game.id;
-						lobby.status = "racing";
-
-						broadcastLobby(lobby);
-						broadcastLobbyList(lobbies);
-					},
-					sendError,
-				);
+				tryAction(() => {
+					const lobby = startRace(playerId, performance.now());
+					broadcastLobbyUpdate({ lobby, closed: false });
+				}, sendError);
 				return;
 			}
 			case "input": {
-				if (clientConnection.lobbyId === null) return;
-
-				const lobby = lobbies.get(clientConnection.lobbyId);
-
-				if (lobby === undefined) return;
-
-				if (lobby.gameId === null) return;
-
-				const game = games.get(lobby.gameId);
-
+				// Outside a race, inputs are ignored (contract §7.1).
+				const lobby = findLobbyOf(playerId);
+				const game = lobby && findGameOf(lobby);
 				if (game === undefined) return;
 
-				tryEngine(
-					game.id,
-					() => {
-						engine.handleInput(
-							game,
-							playerId,
-							message.key,
-							performance.now(),
-						);
-					},
-					sendError,
-				);
+				tryAction(() => {
+					engine.handleInput(
+						game,
+						playerId,
+						message.key,
+						performance.now(),
+					);
+				}, sendError);
 				return;
 			}
 			default:
@@ -370,11 +239,11 @@ const onConnection = (socket: WebSocket) => {
 	socket.on("close", () => {
 		clients.delete(playerId);
 
-		if (clientConnection.lobbyId === null) return;
-		const myLobby = lobbies.get(clientConnection.lobbyId);
-		if (!myLobby) return;
-
-		leaveLobby(myLobby, playerId, clientConnection);
+		// Same effect as leaving. Not being in a lobby is fine here.
+		tryAction(
+			() => broadcastLobbyUpdate(leaveLobby(playerId, performance.now())),
+			() => {},
+		);
 	});
 };
 
@@ -396,12 +265,10 @@ setInterval(() => {
 	const now = performance.now();
 
 	for (const l of lobbies.values()) {
-		if (l.status !== "racing" || l.gameId === null) continue;
-		const game = games.get(l.gameId);
+		const game = findGameOf(l);
 		if (game === undefined) continue;
 
-		tryEngine(
-			game.id,
+		tryAction(
 			() => engine.updateGame(game, now),
 			() => {},
 		);
@@ -409,8 +276,14 @@ setInterval(() => {
 		logState(game);
 		if (game.status !== "finished") continue;
 
-		games.delete(game.id);
 		forgetGame(game.id);
-		onRaceFinished(l);
+		broadcastLobbyUpdate(finishRace(l));
 	}
 }, TICK_MS);
+
+function isNameTaken(name: string): boolean {
+	for (const c of clients.values()) {
+		if (c.name === name) return true;
+	}
+	return false;
+}
