@@ -190,8 +190,9 @@ function checkRaceEnd(game: Game, now: number): void {
 	) {
 		game.status = "finished";
 		if (actives.length === 1) {
+			// Nobody finished: the last runner wins by forfeit and stays "active".
 			if (game.winnerId === null) game.winnerId = actives[0].id;
-			actives[0].status = "dnf";
+			else actives[0].status = "dnf";
 		}
 	}
 }
