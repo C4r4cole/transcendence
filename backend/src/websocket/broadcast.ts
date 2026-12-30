@@ -1,5 +1,5 @@
-import type { WebSocket } from "ws";
 import type {
+	ErrorCode,
 	Game,
 	Lobby,
 	LobbySummary,
@@ -7,14 +7,18 @@ import type {
 } from "../../../shared/types.js";
 import { ONLINE_LIMITS } from "../game/constants.js";
 import { findLobbyOf, type LobbyUpdate, lobbies } from "../lobby/manager.js";
-import { clients } from "./clients.js";
+import { type ClientConnection, clients } from "./clients.js";
 
-export function send(socket: WebSocket, message: ServerMessage) {
-	socket.send(JSON.stringify(message));
+export function send(client: ClientConnection, message: ServerMessage) {
+	client.socket.send(JSON.stringify(message));
 }
 
-export function sendLobbyList(socket: WebSocket) {
-	send(socket, { type: "lobbyList", lobbies: buildLobbyList() });
+export function sendError(client: ClientConnection, code: ErrorCode) {
+	send(client, { type: "error", code });
+}
+
+export function sendLobbyList(client: ClientConnection) {
+	send(client, { type: "lobbyList", lobbies: buildLobbyList() });
 }
 
 // Sent to the lobby members, not to game.players: a player who left the race
@@ -38,15 +42,14 @@ export function broadcastLobbyUpdate({ lobby, closed }: LobbyUpdate) {
 
 function broadcastLobbyList() {
 	for (const [id, c] of clients) {
-		if (c.name !== null && findLobbyOf(id) === undefined)
-			sendLobbyList(c.socket);
+		if (c.name !== null && findLobbyOf(id) === undefined) sendLobbyList(c);
 	}
 }
 
 function sendToMembers(lobby: Lobby, message: ServerMessage) {
 	for (const m of lobby.members) {
 		const client = clients.get(m.id);
-		if (client) send(client.socket, message);
+		if (client) send(client, message);
 	}
 }
 
