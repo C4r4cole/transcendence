@@ -1,7 +1,7 @@
 # ft_transcendence — Backend Contract
 
-**Version :** 0.6 (brouillon, `feat/solo-mode`)  
-**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course**. La v0.5 ajoute le **classement** (`Player.rank`), la **victoire par forfait** et la **fin de course quand il ne reste qu'un coureur**. La v0.6 remplace `MIN_PLAYERS` / `MAX_PLAYERS` par des **limites de joueurs propres à chaque partie** (`createGame(playerLimits)`), ce qui permet le **mode solo** côté engine. Les v0.4 à v0.6 restent **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) décrivent le comportement attendu de `feat/solo-mode`. Les types des §6 et §7 sont reportés dans `shared/types.ts`, mais le comportement du lobby et du protocole **n'est pas encore implémenté** côté serveur et côté client.  
+**Version :** 0.7 (brouillon, `feat/lobby`)  
+**Statut :** v0.3 validée par les deux développeurs (2026-12-04). La v0.4 remplace le délai après la première arrivée par un **délai global de course**. La v0.5 ajoute le **classement** (`Player.rank`), la **victoire par forfait** et la **fin de course quand il ne reste qu'un coureur**. La v0.6 remplace `MIN_PLAYERS` / `MAX_PLAYERS` par des **limites de joueurs propres à chaque partie** (`createGame(playerLimits)`), ce qui permet le **mode solo** côté engine. La v0.7 envoie `state` aux **membres du lobby** et non plus à tous les joueurs de la `Game` (§7.2), et refuse les espaces autour du pseudo (§6.2). Les v0.4 à v0.7 restent **à valider** par les deux développeurs. Les §1 à §5 (Game Engine) décrivent le comportement attendu de l'engine. Les types des §6 et §7 sont reportés dans `shared/types.ts`, et le comportement du lobby et du protocole est implémenté côté serveur (`feat/lobby`), mais **pas encore côté client**.  
 **Périmètre :** Communication entre le serveur WebSocket, le Lobby Manager et le Game Engine, et protocole JSON entre les navigateurs et le serveur.
 
 ## 1. Architecture
@@ -454,7 +454,7 @@ export interface ErrorMessage       { type: "error"; code: ErrorCode; }   // él
 | `lobbyList` | Le joueur qui le demande, **et automatiquement** tous les joueurs identifiés qui ne sont dans aucun lobby, à chaque changement de la liste | Création ou destruction d'un lobby, changement du nombre de joueurs ou du statut. La liste reste ainsi à jour en temps réel. |
 | `lobbyState` | Tous les membres du lobby | À chaque changement du lobby : arrivée, départ, début ou fin de course |
 | `lobbyClosed` | Les membres restants | Destruction du lobby parce que le créateur est parti. Les joueurs reviennent alors à la liste. |
-| `state` | Les joueurs de la `Game` | À chaque tick pendant le compte à rebours et la course, plus un dernier `state` quand la partie est `"finished"`. |
+| `state` | Les membres du lobby dont la course est en cours. Un joueur qui a quitté le lobby n'en reçoit plus, même s'il reste dans `Game.players` (`"abandoned"`). | À chaque tick pendant le compte à rebours et la course, plus un dernier `state` quand la partie est `"finished"`. |
 | `error` | Le joueur concerné | Une requête refusée |
 
 **Noms des joueurs pendant la course :** `Game.players` ne contient que des identifiants. Le client fait le lien avec les pseudos grâce au dernier `lobbyState` reçu, et doit **conserver les pseudos** des joueurs partis en cours de route, pour les afficher dans les résultats.
@@ -514,4 +514,4 @@ Les deux développeurs doivent valider ensemble toute modification du contrat pa
 
 ---
 
-**Fin du contrat — Version 0.6 (brouillon)**
+**Fin du contrat — Version 0.7 (brouillon)**
