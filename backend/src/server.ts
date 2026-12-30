@@ -91,9 +91,11 @@ function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
 	}));
 }
 
-function broadcastGame(game: Game) {
+// Sent to the lobby members, not to game.players: a player who left the race
+// stays in game.players (abandoned) but may already be in another lobby.
+function broadcastGame(game: Game, lobby: Lobby) {
 	const msg = JSON.stringify({ type: "state", game } satisfies StateMessage);
-	for (const p of game.players) clients.get(p.id)?.socket.send(msg);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
 }
 
 function broadcastLobby(lobby: Lobby) {
@@ -403,7 +405,7 @@ setInterval(() => {
 			() => engine.updateGame(game, now),
 			() => {},
 		);
-		broadcastGame(game);
+		broadcastGame(game, l);
 		logState(game);
 		if (game.status !== "finished") continue;
 
