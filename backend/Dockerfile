@@ -1,4 +1,4 @@
-FROM node:24
+FROM node:24-alpine
 
 WORKDIR /usr/local/app
 
@@ -10,4 +10,4 @@ RUN npm ci
 RUN npm run build
 
 EXPOSE 3000
-CMD ["npm", "start"]
+CMD ["sh", "-c", "npm run db:migrate && npm start"]

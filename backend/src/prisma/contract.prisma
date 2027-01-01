@@ -1,0 +1,36 @@
+// use prisma-8
+
+capabilities {
+  +postgres17
+  +postgresDriver
+}
+
+model User {
+  id        Int                @id @default(autoincrement())
+  email     String             @unique
+  username  String?
+  name      String?
+  parties     PartyPlayer[]
+  createdAt DateTime           @default(now()) @onCreate(now())
+  updatedAt temporal.UpdatedAt
+  best_score  Int
+}
+
+model Party {
+  id        Int                @id @default(autoincrement())
+  host		User               @relation(fields: [hostId], references: [id])
+  hostId 	Int
+  players	PartyPlayer[]           
+  createdAt DateTime           @default(now()) @onCreate(now())
+  updatedAt temporal.UpdatedAt
+}
+
+model PartyPlayer {
+	playerId	Int
+	partyId Int
+	party   Party @relation(fields: [partyId], references: [id])
+  	player    User  @relation(fields: [playerId], references: [id])
+	score Int
+
+	@@id([partyId, playerId])
+}
