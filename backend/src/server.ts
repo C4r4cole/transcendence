@@ -3,13 +3,33 @@ import fastifyWebsocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { WebSocket } from "ws";
 import type {
+	ErrorCode,
+	ErrorMessage,
 	Game,
-	GameErrorCode,
-	InputMessage,
-	Player,
+	Lobby,
+	LobbyClosedMessage,
+	LobbyListMessage,
+	LobbyStateMessage,
+	LobbySummary,
+	StateMessage,
+	WelcomeMessage,
 } from "../../shared/types.js";
 import { ONLINE_LIMITS } from "./game/constants.js";
 import * as engine from "./game/engine.js";
+import { forgetGame, logState } from "./gameLog.js";
+import {
+	createLobby,
+	findGameOf,
+	findLobbyOf,
+	finishRace,
+	joinLobby,
+	LobbyError,
+	type LobbyUpdate,
+	leaveLobby,
+	lobbies,
+	startRace,
+} from "./lobby/manager.js";
+import { isValidName, parseClientMessage } from "./websocket/messages.js";
 
 const TICK_MS = 50;
 
@@ -17,104 +37,213 @@ const app = Fastify();
 
 await app.register(fastifyWebsocket);
 
-const clients = new Map<string, WebSocket>();
+type ClientConnection = {
+	socket: WebSocket;
+	name: string | null;
+};
 
-const games = new Map<string, Game>();
-let game = engine.createGame(ONLINE_LIMITS);
-games.set(game.id, game);
+const clients = new Map<string, ClientConnection>();
 
-function isInputMessage(value: unknown): value is InputMessage {
-	if (value === null || typeof value !== "object") return false;
-
-	if (!("type" in value) || !("key" in value)) return false;
-
-	if (value.type !== "input") return false;
-	if (value.key !== "left" && value.key !== "right") return false;
-
-	return true;
-}
-
-function tryEngine(
-	gameId: string,
+// Runs a manager or engine call. A refusal (LobbyError, GameError) is given to
+// onRefused; any other exception is a bug, logged without killing the server.
+function tryAction(
 	call: () => void,
-	onRefused: (code: GameErrorCode) => void,
+	onRefused: (code: ErrorCode) => void,
 ): void {
 	try {
 		call();
 	} catch (e) {
-		if (e instanceof engine.GameError) {
+		if (e instanceof LobbyError || e instanceof engine.GameError) {
 			onRefused(e.code);
 			return;
 		}
-		console.error(`[game ${gameId}] engine bug:`, e);
-		// closeGame(gameId);
+		console.error("[server] unexpected error:", e);
 	}
 }
 
-function broadcast(game: Game) {
-	const msg = JSON.stringify({ type: "state", game });
-	for (const p of game.players) clients.get(p.id)?.send(msg);
+function buildLobbyList(lobbies: Map<string, Lobby>): LobbySummary[] {
+	return Array.from(lobbies.values(), (l) => ({
+		id: l.id,
+		creatorName: l.members.find((m) => m.id === l.creatorId)?.name ?? "",
+		playerCount: l.members.length,
+		maxPlayers: ONLINE_LIMITS.max,
+		status: l.status,
+	}));
+}
+
+// Sent to the lobby members, not to game.players: a player who left the race
+// stays in game.players (abandoned) but may already be in another lobby.
+function broadcastGame(game: Game, lobby: Lobby) {
+	const msg = JSON.stringify({ type: "state", game } satisfies StateMessage);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
+}
+
+function broadcastLobby(lobby: Lobby) {
+	const msg = JSON.stringify({
+		type: "lobbyState",
+		lobby,
+	} satisfies LobbyStateMessage);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
+}
+
+function broadcastLobbyList(lobbies: Map<string, Lobby>) {
+	for (const [id, c] of clients) {
+		if (c.name !== null && findLobbyOf(id) === undefined)
+			sendLobbyList(c.socket, lobbies);
+	}
+}
+
+function broadcastLobbyClosed(lobby: Lobby) {
+	const msg = JSON.stringify({
+		type: "lobbyClosed",
+		lobbyId: lobby.id,
+		reason: "creatorLeft",
+	} satisfies LobbyClosedMessage);
+	for (const m of lobby.members) clients.get(m.id)?.socket.send(msg);
+}
+
+function sendLobbyList(socket: WebSocket, lobbies: Map<string, Lobby>) {
+	socket.send(
+		JSON.stringify({
+			type: "lobbyList",
+			lobbies: buildLobbyList(lobbies),
+		} satisfies LobbyListMessage),
+	);
+}
+
+// Tells the remaining members what happened to their lobby, then refreshes the
+// list of everyone who is not in a lobby (including players who just left one).
+function broadcastLobbyUpdate({ lobby, closed }: LobbyUpdate) {
+	if (closed) broadcastLobbyClosed(lobby);
+	else broadcastLobby(lobby);
+	broadcastLobbyList(lobbies);
 }
 
 const onConnection = (socket: WebSocket) => {
 	const playerId = randomUUID();
-	const myGame = game;
 
-	clients.set(playerId, socket);
-	socket.send(JSON.stringify({ type: "welcome", playerId }));
+	const clientConnection: ClientConnection = {
+		socket,
+		name: null,
+	};
+	clients.set(playerId, clientConnection);
 
 	console.log("Clients connected:", clients.size);
 
-	tryEngine(
-		myGame.id,
-		() => {
-			engine.addPlayer(myGame, playerId);
-			if (myGame.players.length >= 2) {
-				engine.startGame(myGame, performance.now());
-			}
-		},
-		(code) => socket.send(JSON.stringify({ type: "error", code })),
-	);
-	broadcast(myGame);
+	const sendError = (code: ErrorCode): void => {
+		socket.send(
+			JSON.stringify({ type: "error", code } satisfies ErrorMessage),
+		);
+	};
 
 	socket.on("message", (raw) => {
-		let message: unknown;
-		try {
-			message = JSON.parse(raw.toString());
-		} catch {
+		const message = parseClientMessage(raw);
+		if (message === null) {
+			sendError("INVALID_MESSAGE");
 			return;
 		}
 
-		if (!isInputMessage(message)) {
-			console.error("ERROR: Invalid message");
-			return;
-		}
+		if (message.type === "hello") {
+			if (clientConnection.name !== null) {
+				sendError("ALREADY_IDENTIFIED");
+				return;
+			}
 
-		tryEngine(
-			myGame.id,
-			() => {
-				engine.handleInput(
-					myGame,
+			const name = message.name;
+			if (!isValidName(name)) {
+				sendError("INVALID_NAME");
+				return;
+			}
+			if (isNameTaken(name)) {
+				sendError("NAME_TAKEN");
+				return;
+			}
+
+			clientConnection.name = name;
+
+			socket.send(
+				JSON.stringify({
+					type: "welcome",
 					playerId,
-					message.key,
-					performance.now(),
-				);
-			},
-			(code) => socket.send(JSON.stringify({ type: "error", code })),
-		);
-		broadcast(myGame);
+					name,
+				} satisfies WelcomeMessage),
+			);
+			sendLobbyList(socket, lobbies);
+			return;
+		}
+
+		const name = clientConnection.name;
+		if (name === null) {
+			sendError("NOT_IDENTIFIED");
+			return;
+		}
+
+		switch (message.type) {
+			case "listLobbies": {
+				sendLobbyList(socket, lobbies);
+				return;
+			}
+			case "createLobby": {
+				tryAction(() => {
+					const lobby = createLobby({ id: playerId, name });
+					broadcastLobbyUpdate({ lobby, closed: false });
+				}, sendError);
+				return;
+			}
+			case "joinLobby": {
+				tryAction(() => {
+					const lobby = joinLobby(message.lobbyId, {
+						id: playerId,
+						name,
+					});
+					broadcastLobbyUpdate({ lobby, closed: false });
+				}, sendError);
+				return;
+			}
+			case "leaveLobby": {
+				tryAction(() => {
+					broadcastLobbyUpdate(
+						leaveLobby(playerId, performance.now()),
+					);
+				}, sendError);
+				return;
+			}
+			case "startRace": {
+				tryAction(() => {
+					const lobby = startRace(playerId, performance.now());
+					broadcastLobbyUpdate({ lobby, closed: false });
+				}, sendError);
+				return;
+			}
+			case "input": {
+				// Outside a race, inputs are ignored (contract §7.1).
+				const lobby = findLobbyOf(playerId);
+				const game = lobby && findGameOf(lobby);
+				if (game === undefined) return;
+
+				tryAction(() => {
+					engine.handleInput(
+						game,
+						playerId,
+						message.key,
+						performance.now(),
+					);
+				}, sendError);
+				return;
+			}
+			default:
+				message satisfies never;
+		}
 	});
+
 	socket.on("close", () => {
 		clients.delete(playerId);
-		tryEngine(
-			myGame.id,
-			() => {
-				engine.leaveGame(myGame, playerId, performance.now());
-			},
-			(code) =>
-				console.error(`[game ${myGame.id}] leave refused: ${code}`),
+
+		// Same effect as leaving. Not being in a lobby is fine here.
+		tryAction(
+			() => broadcastLobbyUpdate(leaveLobby(playerId, performance.now())),
+			() => {},
 		);
-		broadcast(myGame);
 	});
 };
 
@@ -134,64 +263,27 @@ start();
 
 setInterval(() => {
 	const now = performance.now();
-	for (const g of games.values()) {
-		tryEngine(
-			g.id,
-			() => engine.updateGame(g, now),
+
+	for (const l of lobbies.values()) {
+		const game = findGameOf(l);
+		if (game === undefined) continue;
+
+		tryAction(
+			() => engine.updateGame(game, now),
 			() => {},
 		);
-		broadcast(g);
-		logState(g);
-		if (g.status === "finished") {
-			games.delete(g.id);
-			lastLogged.delete(g.id);
-			game = engine.createGame(ONLINE_LIMITS);
-			games.set(game.id, game);
-		}
+		broadcastGame(game, l);
+		logState(game);
+		if (game.status !== "finished") continue;
+
+		forgetGame(game.id);
+		broadcastLobbyUpdate(finishRace(l));
 	}
 }, TICK_MS);
 
-// Last logged "signature" of each game: we only log when it changes.
-const lastLogged = new Map<string, string>();
-
-function shortId(id: string): string {
-	return id.slice(0, 8);
-}
-
-function describePlayer(game: Game, p: Player): string {
-	const label = `${shortId(p.id)} ${p.status}`;
-	if (
-		p.status === "finished" &&
-		p.finishedAt !== null &&
-		game.startedAt !== null
-	) {
-		const seconds = (p.finishedAt - game.startedAt) / 1000;
-		return `${label} in ${seconds.toFixed(2)}s`;
+function isNameTaken(name: string): boolean {
+	for (const c of clients.values()) {
+		if (c.name === name) return true;
 	}
-	return `${label} at ${p.position}/${game.finishDistance}`;
-}
-
-// One line per meaningful change: game status, players joining/leaving,
-// or a player finishing / abandoning / being marked dnf.
-function logState(game: Game): void {
-	const signature =
-		game.status +
-		"|" +
-		game.players.map((p) => `${p.id}:${p.status}:${p.rank}`).join(",");
-	if (lastLogged.get(game.id) === signature) return;
-	lastLogged.set(game.id, signature);
-
-	let line =
-		`[game ${shortId(game.id)}] ${game.status}` +
-		` (${game.players.length} players)`;
-	if (game.players.length > 0)
-		line += `: ${game.players.map((p) => describePlayer(game, p)).join(", ")}`;
-	const ranked = game.players
-		.filter((p) => p.rank !== null)
-		.sort((a, b) => (a.rank as number) - (b.rank as number));
-	if (ranked.length > 0)
-		line +=
-			" | ranking " +
-			ranked.map((p) => `${p.rank}. ${shortId(p.id)}`).join(", ");
-	console.log(line);
+	return false;
 }
